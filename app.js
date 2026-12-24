@@ -1957,7 +1957,38 @@ query($org: String!) {
     };
   }
 
+  const OVERLAP_QUERY = `query($org: String!, $repo: String!) {
+    repository(owner: $org, name: $repo) {
+      pullRequests(first: 20, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) {
+        totalCount
+        nodes {
+          number url author { login }
+          files(first: 100) { totalCount nodes { path } }
+        }
+      }
+    }
+  }`;
+
+  function fileOverlap(connection) {
+    if (!connection?.nodes) throw new Error("无法读取 PR 文件列表");
+    const paths = new Map();
+    let incomplete = connection.totalCount !== connection.nodes.length;
+    for (const pr of connection.nodes) {
+      if (!pr?.author?.login || !pr.files?.nodes) { incomplete = true; continue; }
+      if (pr.files.totalCount !== pr.files.nodes.length) incomplete = true;
+      for (const file of pr.files.nodes) {
+        if (!file?.path) { incomplete = true; continue; }
+        if (!paths.has(file.path)) paths.set(file.path, []);
+        paths.get(file.path).push(pr);
+      }
+    }
+    const matches = [...paths].filter(([, prs]) =>
+      new Set(prs.map(pr => pr.author.login.toLowerCase())).size > 1);
+    return { incomplete, matches };
+  }
+
   const exported = {
+    fileOverlap, OVERLAP_QUERY,
     appendTaskSource,
     supportUpdate,
     personalInbox,
@@ -2572,6 +2603,36 @@ query($org: String!) {
       </div>`;
     }
     $("queue-controls").innerHTML = subSeg + extraControls;
+    const radar = $("radar");
+    const repos = (d.repos || []).filter(r => r.open_pr_count > 1 && prs.some(pr => pr.repo === r.name));
+    radar.hidden = state.queueSub !== "prs" || !repos.length;
+    radar.innerHTML = radar.hidden ? "" : `<details class="disclosure standalone">
+      <summary>协作雷达 · 按仓检查多人修改的文件</summary>
+      <p class="dim">按最近更新检查该仓最多 20 个开放 PR，每个取前 100 个文件，含未筛选的作者。路径相同不代表合并冲突。</p>
+      ${repos.map(r => `<button type="button" class="pill-btn sm" data-scan="${esc(r.name)}">${esc(r.name)}</button>`).join(" ")}
+      <div role="status"></div></details>`;
+    radar.querySelectorAll("[data-scan]").forEach(btn => {
+      btn.onclick = async () => {
+        const out = radar.querySelector("[role=status]");
+        const repo = btn.dataset.scan;
+        const buttons = radar.querySelectorAll("[data-scan]");
+        buttons.forEach(b => b.disabled = true);
+        out.textContent = "正在检查 " + repo + "…";
+        try {
+          const res = await graphqlFetch(state.settings.token, OVERLAP_QUERY, {org: d.org, repo});
+          if (state.data !== d || !out.isConnected) return;
+          const result = fileOverlap(res.data.data?.repository?.pullRequests);
+          const partial = result.incomplete || res.data.errors?.length;
+          out.innerHTML = `<div class="group-label">${esc(repo)} · ${partial ? "数据不完整 · " : ""}已检测到 ${result.matches.length} 个重叠路径</div>
+            ${result.matches.map(([path, list]) => `<div class="list-row padded"><div class="row-main">
+              <div class="mono" style="overflow-wrap:anywhere">${esc(path)}</div>
+              <div class="row-sub">${list.map(pr => extLink(pr.url, esc(pr.author.login + " #" + pr.number))).join(" · ")}</div>
+            </div></div>`).join("")}`;
+        } catch (error) {
+          out.textContent = "检查失败，请重试 · " + error.message;
+        } finally { buttons.forEach(b => b.disabled = false); }
+      };
+    });
 
     if (state.queueSub === "prs") {
       $("queue-body").innerHTML = prs.length
