@@ -1836,7 +1836,7 @@ query($org: String!) {
     module.exports = exported;
   }
 
-  // ---------- Browser UI Controller ----------
+  // ---------- Browser UI Controller (Calm 4-Tab Redesign) ----------
   if (typeof window === "undefined" || typeof document === "undefined") {
     return;
   }
@@ -1868,6 +1868,12 @@ query($org: String!) {
     return Math.round(s / 86400) + " 天前";
   };
 
+  const VALID_TABS = new Set(["people", "tasks", "queue", "repos"]);
+  function initialTabFromHash() {
+    const h = String(window.location.hash || "").replace(/^#/, "");
+    return VALID_TABS.has(h) ? h : "people";
+  }
+
   function readQueryDefaults() {
     const sp = new URLSearchParams(window.location.search || "");
     return {
@@ -1888,8 +1894,7 @@ query($org: String!) {
     try {
       const raw = window.sessionStorage.getItem(STORAGE_KEY) || window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaults;
-      const parsed = JSON.parse(raw);
-      return Object.assign({}, defaults, parsed);
+      return Object.assign({}, defaults, JSON.parse(raw));
     } catch (_) {
       return defaults;
     }
@@ -1924,10 +1929,12 @@ query($org: String!) {
   const state = {
     settings: loadSettings(),
     data: null,
+    tab: initialTabFromHash(),
     loading: false,
     pendingDeferredRefresh: false,
     lastRefreshOkAt: 0,
     lastError: "",
+    expandedHotspot: "",
     track: "",
     person: "",
     query: "",
@@ -1978,18 +1985,33 @@ query($org: String!) {
     }, 4500);
   }
 
+  function updateHeaderSummary() {
+    const d = state.data;
+    if (!d) return;
+    $("page-title").textContent = d.title || `${d.org} 协同看板`;
+    document.title = d.title || `${d.org} 协同看板`;
+    const sub = $("sub");
+    sub.textContent = `${d.summary.people_count} 人活跃 · ${d.summary.repo_active} 仓有动态 · ${ago(d.generated_at)}更新`;
+    const rl = d.rate_limit;
+    const bits = [
+      d.viewer_login ? `当前登录：@${d.viewer_login}` : "",
+      d.config_loaded ? `配置：${d.config_source}` : "通用分组模式",
+      rl && Number.isFinite(rl.remaining) ? `GraphQL 剩余：${rl.remaining}/${rl.limit}` : "",
+      state.settings.autoRefresh ? "每 5 分钟自动刷新（后台暂停）" : "自动刷新已关闭",
+      state.lastError ? `上次刷新失败：${state.lastError}` : "",
+    ].filter(Boolean);
+    sub.title = bits.join(" · ");
+  }
+
   function showAuthView(errorMsg) {
     $("auth-sec").hidden = false;
     $("board-root").hidden = true;
-    $("jump-nav").hidden = true;
+    $("tab-bar").hidden = true;
     $("refresh-btn").hidden = true;
     $("settings-btn").hidden = true;
-    $("logout-btn").hidden = !state.settings.token;
-    $("rate-pill").hidden = true;
-    $("auto-pill").hidden = true;
-    $("at").textContent = "";
     $("page-title").textContent = "内部协同看板";
     $("sub").textContent = "纯前端直连 GitHub API · 公开页面零私有数据";
+    $("sub").title = "";
 
     $("in-org").value = state.settings.org || DEFAULT_CONFIG.org;
     $("in-config").value = state.settings.configSpec !== undefined ? state.settings.configSpec : `${DEFAULT_CONFIG.config_repo}:${DEFAULT_CONFIG.config_path}`;
@@ -2005,110 +2027,279 @@ query($org: String!) {
       errBox.hidden = true;
       errBox.textContent = "";
     }
+
+    const meta = $("settings-meta");
+    if (state.data) {
+      const rl = state.data.rate_limit;
+      const items = [
+        state.data.viewer_login ? `身份：@${esc(state.data.viewer_login)}` : "",
+        state.data.config_loaded ? `私有配置：已加载` : `私有配置：未加载`,
+        rl && Number.isFinite(rl.remaining) ? `API 剩余：${rl.remaining}/${rl.limit}` : "",
+        state.data.generated_at ? `上次拉取：${ago(state.data.generated_at)}` : "",
+      ].filter(Boolean);
+      meta.innerHTML = items.map((x) => `<span>${x}</span>`).join("");
+      meta.hidden = !items.length;
+    } else {
+      meta.hidden = true;
+    }
     $("back-to-board-btn").hidden = !state.data;
   }
 
   function showBoardView() {
     $("auth-sec").hidden = true;
     $("board-root").hidden = false;
-    $("jump-nav").hidden = false;
+    $("tab-bar").hidden = false;
     $("refresh-btn").hidden = false;
     $("settings-btn").hidden = false;
-    $("logout-btn").hidden = false;
   }
 
-  function updateStatusPills() {
-    const autoPill = $("auto-pill");
-    const ratePill = $("rate-pill");
-    if (state.loading) {
-      autoPill.hidden = false;
-      autoPill.className = "tag-mini acc";
-      autoPill.textContent = "拉取中…";
-    } else if (state.lastError) {
-      autoPill.hidden = false;
-      autoPill.className = "tag-mini warn";
-      autoPill.textContent = "上次刷新失败";
-      autoPill.title = state.lastError;
-    } else if (state.settings.autoRefresh) {
-      autoPill.hidden = false;
-      autoPill.className = "tag-mini ok";
-      autoPill.textContent = "自动每 5 分刷新";
-      autoPill.title = "标签页在后台时暂停自动拉取，切回后若已超期将自动更新";
-    } else {
-      autoPill.hidden = false;
-      autoPill.className = "tag-mini";
-      autoPill.textContent = "自动刷新已关";
-    }
-
-    const rl = state.data && state.data.rate_limit;
-    if (rl && Number.isFinite(rl.remaining) && Number.isFinite(rl.limit)) {
-      ratePill.hidden = false;
-      ratePill.className = "tag-mini" + (rl.remaining < 500 ? " warn" : "");
-      ratePill.textContent = `API ${rl.remaining}/${rl.limit}`;
-      ratePill.title = rl.resetAt ? `额度重置时间：${new Date(rl.resetAt).toLocaleTimeString()}` : "GitHub GraphQL 免费每小时额度";
-    } else {
-      ratePill.hidden = true;
+  function switchTab(tab, updateHash) {
+    state.tab = VALID_TABS.has(tab) ? tab : "people";
+    document.querySelectorAll("[data-tab]").forEach((btn) => {
+      const on = btn.dataset.tab === state.tab;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    $("panel-people").hidden = state.tab !== "people";
+    $("panel-tasks").hidden = state.tab !== "tasks";
+    $("panel-queue").hidden = state.tab !== "queue";
+    $("panel-repos").hidden = state.tab !== "repos";
+    if (updateHash !== false && window.location.hash !== `#${state.tab}`) {
+      window.history.replaceState(null, "", `#${state.tab}`);
     }
   }
 
   const whoBtn = (login) => {
     const active = state.person && state.person.toLowerCase() === String(login).toLowerCase();
-    return `<button type="button" class="who-link${active ? " active" : ""}" data-person="${esc(login)}" title="按 ${esc(login)} 过滤整页">${esc(login)}</button>`;
+    return `<button type="button" class="who-link${active ? " active" : ""}" data-person="${esc(login)}" title="按 ${esc(login)} 筛选">${esc(login)}</button>`;
   };
   const matchQuery = (haystack) => {
     const q = state.query.trim().toLowerCase();
     return !q || String(haystack || "").toLowerCase().includes(q);
   };
-  const matchTrack = (tid) => !state.track || tid === state.track;
   const matchPerson = (login) => !state.person || String(login || "").toLowerCase() === state.person.toLowerCase();
 
-  function badgeHtml(kind) {
-    const map = {
-      pr: ["acc", "PR"],
-      draft: ["muted", "草稿"],
-      train: ["warn", "列车"],
-      branch: ["muted", "分支"],
-      issue: ["ok", "Issue"],
-      task: ["ok", "任务"],
-      main: ["muted", "main"],
-      release: ["acc", "发版"],
-    };
-    const [cls, text] = map[kind] || ["muted", kind];
-    return `<span class="badge sm ${cls}">${esc(text)}</span>`;
-  }
+  function buildPersonWorkstreams(person) {
+    const rows = [];
+    const seenRepo = new Set();
 
-  function ciHtml(st) {
-    if (!st) return '<span class="dim">-</span>';
-    const u = String(st).toUpperCase();
-    if (u === "SUCCESS") return '<span class="ci-ok">通过</span>';
-    if (u === "FAILURE" || u === "ERROR") return '<span class="ci-fail">失败</span>';
-    if (u === "PENDING" || u === "EXPECTED") return '<span class="badge sm acc">运行中</span>';
-    return `<span class="dim">${esc(st)}</span>`;
-  }
+    // 1. Claimed in-progress shared tasks
+    (person.tasks || []).forEach((t) => {
+      const repoLabel = (t.repos || []).join(", ") || "跨仓";
+      (t.repos || []).forEach((r) => seenRepo.add(r));
+      rows.push({
+        kind: "task",
+        kindLabel: "任务",
+        kindCls: "acc",
+        repo: repoLabel,
+        text: `${t.id} ${t.subject}`,
+        url: "",
+        at: t.updated_at,
+        ts: t.updated_ts || 0,
+      });
+    });
 
-  function prioHtml(p) {
-    if (!p) return "";
-    const s = String(p).trim();
-    const u = s.toUpperCase();
-    const cls = u === "P0" || u === "URGENT" || u === "HIGH" || s === "高" ? " p0" : u === "P1" || u === "MEDIUM" || s === "中" ? " p1" : "";
-    return `<span class="prio${cls}">${esc(s)}</span>`;
-  }
-
-  function projTagsHtml(item) {
-    if (!item || (!item.project_status && !item.project_priority)) return "";
-    const bits = [];
-    if (item.project_status) {
-      const cls = item.project_blocked ? " warn" : " acc";
-      bits.push(`<span class="tag-mini${cls}" title="${esc(item.project_title || "GitHub Project")}">${esc(item.project_status)}</span>`);
+    // 2. Open PRs grouped per repo (if > 3 in one repo, cap to 2 + overflow link)
+    const prsByRepo = new Map();
+    (person.prs || []).forEach((pr) => {
+      if (!prsByRepo.has(pr.repo)) prsByRepo.set(pr.repo, []);
+      prsByRepo.get(pr.repo).push(pr);
+    });
+    for (const [repo, list] of prsByRepo.entries()) {
+      seenRepo.add(repo);
+      list.sort((a, b) => (b.updated_ts || 0) - (a.updated_ts || 0));
+      const take = list.length > 3 ? 2 : list.length;
+      for (let i = 0; i < take; i += 1) {
+        const pr = list[i];
+        rows.push({
+          kind: "pr",
+          kindLabel: pr.is_draft ? "草稿" : "PR",
+          kindCls: pr.is_draft ? "muted" : "acc",
+          repo,
+          text: `#${pr.number} ${pr.title}`,
+          url: pr.url,
+          at: pr.updated_at,
+          ts: pr.updated_ts || 0,
+        });
+      }
+      if (list.length > 3) {
+        rows.push({
+          kind: "pr-more",
+          kindLabel: "PR",
+          kindCls: "acc",
+          repo,
+          text: `另有 ${list.length - 2} 个待合 PR`,
+          jumpTab: "queue",
+          jumpPerson: person.login,
+          at: list[2].updated_at,
+          ts: (list[2].updated_ts || 0) - 0.1,
+        });
+      }
     }
-    if (item.project_priority) bits.push(prioHtml(item.project_priority));
-    return " " + bits.join(" ");
+
+    // 3. Waiting merge trains rolled up 1 line per repo
+    const trainsByRepo = new Map();
+    (person.trains || []).forEach((tr) => {
+      (tr.repos || []).forEach((repo) => {
+        if (!trainsByRepo.has(repo)) trainsByRepo.set(repo, []);
+        trainsByRepo.get(repo).push(tr);
+      });
+    });
+    for (const [repo, list] of trainsByRepo.entries()) {
+      seenRepo.add(repo);
+      list.sort((a, b) => (b.updated_ts || 0) - (a.updated_ts || 0));
+      const top = list[0];
+      rows.push({
+        kind: "train",
+        kindLabel: `${list.length} 列车`,
+        kindCls: "warn",
+        repo,
+        text: top.headline || top.branch,
+        url: top.url,
+        at: top.updated_at,
+        ts: top.updated_ts || 0,
+      });
+    }
+
+    // 4. Assigned open issues (1 line each if any)
+    (person.assigned_issues || []).forEach((iss) => {
+      seenRepo.add(iss.repo);
+      rows.push({
+        kind: "issue",
+        kindLabel: "Issue",
+        kindCls: "muted",
+        repo: iss.repo,
+        text: `#${iss.number} ${iss.title}`,
+        url: iss.url,
+        at: iss.updated_at,
+        ts: iss.updated_ts || 0,
+      });
+    });
+
+    // 5. Recent direct main / release (1 line per repo; skip repos already shown unless it has a release tag)
+    (person.recent_main || []).forEach((rm) => {
+      if (seenRepo.has(rm.repo) && !rm.latest_release_tag) return;
+      seenRepo.add(rm.repo);
+      rows.push({
+        kind: rm.latest_release_tag ? "release" : "main",
+        kindLabel: rm.latest_release_tag ? rm.latest_release_tag : `${rm.commits_7d} 提交`,
+        kindCls: rm.latest_release_tag ? "acc" : "muted",
+        repo: rm.repo,
+        text: rm.latest_headline || "主干推进",
+        url: rm.latest_release_url || rm.latest_url || rm.repo_url,
+        at: rm.latest_at,
+        ts: rm.latest_ts || 0,
+      });
+    });
+
+    rows.sort((a, b) => {
+      const rank = { task: 0, pr: 1, "pr-more": 1, train: 2, issue: 3, release: 4, main: 5 };
+      const ra = rank[a.kind] ?? 9;
+      const rb = rank[b.kind] ?? 9;
+      return ra - rb || (b.ts || 0) - (a.ts || 0);
+    });
+    return rows;
   }
 
-  function taskIdsHtml(item) {
-    if (!item || !item.task_ids || !item.task_ids.length) return "";
-    return " " + item.task_ids.map((id) => `<span class="tag-mini ok">${esc(id)}</span>`).join(" ");
+  // ---------- Tab 1: 谁在推进 ----------
+
+  function renderPeopleTab(d) {
+    // 1. Slim collision strip: ONLY true multi-author overlaps (author_count >= 2)
+    const collisions = (d.hotspots || []).filter((h) => {
+      if (h.author_count < 2) return false;
+      if (state.person && !(h.participants || []).some((p) => matchPerson(p.login))) return false;
+      return matchQuery(`${h.repo} ${(h.participants || []).map((p) => p.login).join(" ")}`);
+    });
+    const strip = $("collision-strip");
+    if (!collisions.length) {
+      strip.hidden = true;
+      strip.innerHTML = "";
+    } else {
+      strip.hidden = false;
+      const activeHot = collisions.find((h) => h.repo === state.expandedHotspot);
+      const chips = collisions
+        .map((h) => `<button type="button" class="c-chip${activeHot && activeHot.repo === h.repo ? " on" : ""}" data-hotspot="${esc(h.repo)}">${esc(h.repo)}<span>${h.author_count}人</span></button>`)
+        .join("");
+      let detail = "";
+      if (activeHot) {
+        const rows = (activeHot.participants || [])
+          .map((p) => {
+            const summary = (p.items || [])
+              .slice(0, 2)
+              .map((it) => `${extLink(it.url, esc(it.label), "mono", it.title)}${it.title ? ` <span class="dim">${esc(it.title)}</span>` : ""}`)
+              .join(" · ");
+            const extra = p.total_items > 2 ? ` <span class="dim">等 ${p.total_items} 项</span>` : "";
+            return `<tr><td class="nowrap"><b>${whoBtn(p.login)}</b></td><td>${summary}${extra}</td><td class="n dim">${ago(p.items && p.items[0] ? p.items[0].at : "")}</td></tr>`;
+          })
+          .join("");
+        detail = `<div class="collision-detail scroll"><table class="t"><tbody>${rows}</tbody></table></div>`;
+      }
+      strip.innerHTML = `<div class="collision-strip"><div class="collision-head"><span class="lbl">多人并行改动（${d.hotspot_hours}h）</span>${chips}<span class="dim" style="font-size:12px;margin-left:auto">${activeHot ? "再次点击收起" : "点击仓名展开"}</span></div>${detail}</div>`;
+    }
+
+    // 2. Calm person cards
+    const list = (d.people || []).filter((p) => {
+      if (!matchPerson(p.login)) return false;
+      const hay = [
+        p.login,
+        ...(p.repos || []),
+        ...(p.tasks || []).map((t) => `${t.id} ${t.subject}`),
+        ...(p.prs || []).map((x) => `${x.repo} #${x.number} ${x.title}`),
+        ...(p.trains || []).map((x) => `${x.branch} ${x.headline}`),
+        ...(p.recent_main || []).map((x) => `${x.repo} ${x.latest_headline}`),
+      ].join(" ");
+      return matchQuery(hay);
+    });
+    if (!list.length) {
+      $("people-body").innerHTML = '<div class="empty">当前筛选条件下没有活跃成员。</div>';
+      return;
+    }
+
+    const cards = list.map((p) => {
+      const c = p.counts || {};
+      const subBits = [
+        c.tasks ? `${c.tasks} 任务` : "",
+        c.prs ? `${c.prs} PR` : "",
+        c.trains ? `${c.trains} 列车` : "",
+        c.assigned_issues ? `${c.assigned_issues} Issue` : "",
+        p.repos && p.repos.length ? `${p.repos.length} 仓活跃` : "",
+      ].filter(Boolean).join(" · ");
+
+      const workstreams = buildPersonWorkstreams(p);
+      const headRows = workstreams.slice(0, 5);
+      const tailRows = workstreams.slice(5);
+      const branches = p.branches || [];
+
+      const renderWs = (ws) => {
+        const inner = ws.jumpTab
+          ? `<button type="button" class="ws-more-link" data-jump-tab="${esc(ws.jumpTab)}" data-jump-person="${esc(ws.jumpPerson || "")}">${esc(ws.text)}</button>`
+          : ws.url
+          ? extLink(ws.url, esc(ws.text), "", ws.text)
+          : `<span class="ws-txt" title="${esc(ws.text)}">${esc(ws.text)}</span>`;
+        return `<li class="ws-row"><span class="ws-repo" title="${esc(ws.repo)}">${esc(ws.repo)}</span><div class="ws-main"><span class="ws-kind ${ws.kindCls}">${esc(ws.kindLabel)}</span>${inner}</div><span class="ws-age">${ago(ws.at)}</span></li>`;
+      };
+
+      const foldParts = [];
+      if (tailRows.length) foldParts.push(`另有 ${tailRows.length} 项动态`);
+      if (branches.length) foldParts.push(`${branches.length} 个开发分支`);
+      const foldHtml = foldParts.length
+        ? `<details class="fold" data-k="p-${esc(p.login)}"><summary>${esc(foldParts.join("、"))}</summary>
+            ${tailRows.length ? `<ul class="ws-list" style="margin-top:6px">${tailRows.map(renderWs).join("")}</ul>` : ""}
+            ${branches.length ? `<ul class="branch-list">${branches.slice(0, 20).map((b) => `<li><span class="mono dim">${esc(b.repo)}</span>${extLink(b.url, esc(b.name + (b.collapsed_count ? ` (+${b.collapsed_count})` : "")), "mono", b.headline)}</li>`).join("")}${branches.length > 20 ? `<li class="dim">其余 ${branches.length - 20} 个分支已省略</li>` : ""}</ul>` : ""}
+          </details>`
+        : "";
+
+      return `<div class="card person-card">
+        <h3>${whoBtn(p.login)}<span class="age">${ago(p.last_active_at)}</span></h3>
+        <div class="person-sub">${esc(subBits || "近期活跃")}</div>
+        ${headRows.length ? `<ul class="ws-list">${headRows.map(renderWs).join("")}</ul>` : '<p class="dim" style="margin:0;font-size:12.5px">暂无主线动态</p>'}
+        ${foldHtml}
+      </div>`;
+    });
+    $("people-body").innerHTML = `<div class="wall">${cards.join("")}</div>`;
   }
+
+  // ---------- Tab 2: 跨仓任务 ----------
 
   function buildDagSvg(tasks) {
     const hasEdge = tasks.some((t) => (t.blocked_by || []).some((b) => tasks.some((x) => x.id === b)));
@@ -2172,8 +2363,7 @@ query($org: String!) {
       showToast("未配置私有任务仓，无法写入", true);
       return;
     }
-    const tb = d.task_board || { tasks: [] };
-    const existing = (tb.tasks || []).find((x) => x.id === taskId);
+    const existing = ((d.task_board && d.task_board.tasks) || []).find((x) => x.id === taskId);
     if (!existing) return;
     const now = isoUtc(Date.now() / 1000);
     const me = d.viewer_login || "unknown";
@@ -2205,9 +2395,8 @@ query($org: String!) {
       taskJson.status = "completed";
       msg = `task(${taskId}): done ${existing.subject}`;
     }
-
     state.taskBusy = taskId;
-    renderTasks(d);
+    renderTasksTab(d);
     bindDynamicEvents();
     try {
       await writeTaskFile({
@@ -2220,14 +2409,14 @@ query($org: String!) {
         sha: existing.sha || "",
         message: msg,
       });
-      showToast(`已提交 ${taskId}（${action}）`, false);
+      showToast(`已更新 ${taskId}`, false);
       await refreshBoard(false);
     } catch (e) {
       showToast(String(e.message || e), true);
     } finally {
       state.taskBusy = "";
       if (state.data) {
-        renderTasks(state.data);
+        renderTasksTab(state.data);
         bindDynamicEvents();
       }
     }
@@ -2241,10 +2430,7 @@ query($org: String!) {
       return;
     }
     const subject = $("tf-subject").value.trim();
-    if (!subject) {
-      showToast("请填写任务标题", true);
-      return;
-    }
+    if (!subject) return;
     const repos = $("tf-repos").value.split(",").map((s) => s.trim()).filter(Boolean);
     const priority = $("tf-priority").value.trim();
     const blockedBy = $("tf-blockers").value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -2253,20 +2439,18 @@ query($org: String!) {
     for (const r of rawRefs) {
       const parsed = parseTaskRefStr(r);
       if (!parsed) {
-        showToast(`无法解析关联项 "${r}"（格式：pr:repo#12 或 issue:repo#5）`, true);
+        showToast(`无法解析关联项 "${r}"（例：pr:repo#12）`, true);
         return;
       }
       refs.push(parsed);
     }
-    const description = $("tf-desc").value.trim();
-    const allTasks = (d.task_board && d.task_board.tasks) || [];
-    const tid = nextTaskId(allTasks);
+    const tid = nextTaskId((d.task_board && d.task_board.tasks) || []);
     const now = isoUtc(Date.now() / 1000);
     const me = d.viewer_login || "unknown";
     const taskJson = {
       id: tid,
       subject,
-      description,
+      description: $("tf-desc").value.trim(),
       status: "pending",
       owner: "",
       priority,
@@ -2303,24 +2487,12 @@ query($org: String!) {
     }
   }
 
-  function renderTasks(d) {
-    const tb = d.task_board;
-    const sec = $("tasks");
-    const jump = $("jump-tasks");
-    if (!tb || tb.status === "disabled") {
-      sec.hidden = true;
-      jump.hidden = true;
-      return;
-    }
-    sec.hidden = false;
-    jump.hidden = false;
-
+  function renderTasksTab(d) {
+    const tb = d.task_board || { status: "empty", counts: {}, tasks: [] };
     const canWrite = Boolean(d.config_repo);
-    const filtersEl = $("task-filters");
-    const bodyEl = $("tasks-body");
-    const subEl = $("tasks-sub");
     const c = tb.counts || {};
     const activeCount = (c.ready || 0) + (c.in_progress || 0) + (c.blocked || 0);
+
     const formHtml = state.showTaskForm
       ? `<form class="card task-form" id="task-create-form">
           <div class="tf-grid">
@@ -2334,466 +2506,237 @@ query($org: String!) {
           <div class="tf-acts">
             <button type="submit" class="btn primary" id="tf-submit">创建任务</button>
             <button type="button" class="btn" id="tf-cancel">取消</button>
-            <span class="dim" style="font-size:11.5px">将通过 GitHub API 提交为私有配置仓 <code>${esc(d.tasks_dir || "tasks")}/T-NNN.json</code></span>
+            <span class="dim" style="font-size:11.5px">将写入私有配置仓 <code>${esc(d.tasks_dir || "tasks")}/T-NNN.json</code></span>
           </div>
         </form>`
       : "";
 
-    if (tb.status === "empty") {
-      filtersEl.hidden = !canWrite;
-      filtersEl.innerHTML = canWrite
-        ? `<div class="pills"></div><button type="button" class="btn primary" id="toggle-task-form">${state.showTaskForm ? "收起表单" : "+ 新建第一条跨仓任务"}</button>`
-        : "";
-      subEl.textContent = "暂无跨仓任务";
-      bodyEl.innerHTML = formHtml + `<div class="card hint-card"><span class="badge sm muted">空</span><span>参考 Claude Code Shared Tasks：每条任务对应私有仓 <code>${esc(d.tasks_dir || "tasks")}/T-NNN.json</code>，支持 <code>owner</code> 认领锁与 <code>blocked_by</code> 依赖解锁。</span></div>`;
-      return;
-    }
-
-    subEl.textContent = `${activeCount} 项进行/待办（可认领 ${c.ready || 0} · 推进中 ${c.in_progress || 0} · 被阻塞 ${c.blocked || 0}）${tb.has_cycles ? " · ⚠ 存在循环依赖" : ""}`;
-    filtersEl.hidden = false;
-    filtersEl.innerHTML = `<div class="pills">${[
-      ["active", "未完成", activeCount, ""],
-      ["ready", "可认领", c.ready || 0, ""],
-      ["in_progress", "推进中", c.in_progress || 0, ""],
-      ["blocked", "被阻塞", c.blocked || 0, "warn"],
-    ].map(([k, lbl, cnt, cls]) => `<button type="button" class="pill ${cls}${state.taskFilter === k ? " on" : ""}" data-task-filter="${k}">${lbl}<span class="cnt">${cnt}</span></button>`).join("")}</div>` +
-      (canWrite ? `<button type="button" class="btn" id="toggle-task-form">${state.showTaskForm ? "收起表单" : "+ 新建任务"}</button>` : "");
-
-    const allTasks = tb.tasks || [];
-    const repoTrack = new Map((d.repos || []).map((r) => [r.name, r.track]));
-    const matches = (t) => {
-      if (state.person && !matchPerson(t.owner)) return false;
-      if (state.track && (t.repos || []).length && !(t.repos || []).some((rn) => repoTrack.get(rn) === state.track)) return false;
-      return matchQuery(`${t.id} ${t.subject} ${t.description} ${t.owner} ${(t.repos || []).join(" ")} ${(t.refs || []).map((r) => r.label).join(" ")}`);
-    };
-    const filtered = allTasks.filter((t) => {
-      if (!matches(t)) return false;
-      if (state.taskFilter === "active") return t.effective_status !== "completed" && t.effective_status !== "cancelled";
-      return t.effective_status === state.taskFilter;
-    });
-    const doneMatches = state.taskFilter === "active" ? allTasks.filter((t) => (t.effective_status === "completed" || t.effective_status === "cancelled") && matches(t)) : [];
-    const statusBadge = {
-      ready: '<span class="badge sm ok">可认领</span>',
-      in_progress: '<span class="badge sm acc">推进中</span>',
-      blocked: '<span class="badge sm warn">被阻塞</span>',
-      completed: '<span class="badge sm muted">已完成</span>',
-      cancelled: '<span class="badge sm muted">已取消</span>',
-    };
-    const renderRow = (t) => {
-      const refHtml = (t.refs || []).map((r) => extLink(r.url, esc(r.label), "tag-mini" + (r.live_state === "open" ? " acc" : ""), r.title)).join(" ");
-      const depBits = [
-        (t.unmet_blockers || []).length ? `<span class="tag-mini warn">等 ${esc(t.unmet_blockers.join(","))}</span>` : "",
-        (t.blocks || []).length ? `<span class="tag-mini">解锁 ${esc(t.blocks.join(","))}</span>` : "",
-      ].filter(Boolean).join(" ");
-      let actHtml = '<span class="dim">-</span>';
-      if (canWrite) {
-        const dis = state.taskBusy === t.id ? " disabled" : "";
-        if (t.effective_status === "ready") {
-          actHtml = `<button type="button" class="btn sm-btn"${dis} data-task-act="claim" data-task-id="${esc(t.id)}">认领</button>`;
-        } else if (t.effective_status === "in_progress") {
-          actHtml = `<button type="button" class="btn sm-btn primary"${dis} data-task-act="done" data-task-id="${esc(t.id)}">完成</button> <button type="button" class="btn sm-btn"${dis} data-task-act="release" data-task-id="${esc(t.id)}">释放</button>`;
-        }
-      }
-      return `<tr data-task-row="${esc(t.id)}"${state.highlightTaskId === t.id ? ' class="hl-task"' : ""}>
-        <td class="mono nowrap">${esc(t.id)}</td>
-        <td class="nowrap">${statusBadge[t.effective_status] || esc(t.effective_status)}</td>
-        <td class="nowrap">${t.priority ? prioHtml(t.priority) : '<span class="dim">-</span>'}</td>
-        <td class="title-cell"><b>${esc(t.subject)}</b>${refHtml ? `<div style="margin-top:2px;display:flex;flex-wrap:wrap;gap:3px">${refHtml}</div>` : ""}</td>
-        <td class="mono nowrap">${(t.repos || []).map(esc).join(", ") || '<span class="dim">-</span>'}</td>
-        <td class="nowrap">${t.owner ? whoBtn(t.owner) : '<span class="dim">未认领</span>'}</td>
-        <td class="nowrap">${depBits || '<span class="dim">-</span>'}</td>
-        <td class="nowrap">${actHtml}</td>
-        <td class="n dim">${ago(t.updated_at)}</td>
-      </tr>`;
-    };
-    const dagSvg = buildDagSvg(allTasks.filter(matches));
-    const head = '<thead><tr><th>ID</th><th>状态</th><th>优先级</th><th>任务 &amp; 关联</th><th>仓库</th><th>负责人</th><th>依赖 / 解锁</th><th>操作</th><th class="n">更新</th></tr></thead>';
-    const tbl = filtered.length ? `<div class="card scroll"><table class="t">${head}<tbody>${filtered.map(renderRow).join("")}</tbody></table></div>` : '<div class="empty">当前筛选条件下没有匹配任务。</div>';
-    const doneFold = doneMatches.length ? `<details class="fold" data-k="tasks-done" style="margin-top:8px"><summary>已完成 / 已取消（${doneMatches.length} 项）</summary><div class="card scroll" style="margin-top:6px"><table class="t">${head}<tbody>${doneMatches.map(renderRow).join("")}</tbody></table></div></details>` : "";
-    bodyEl.innerHTML = formHtml + dagSvg + tbl + doneFold;
-  }
-
-  function renderToolbar(d) {
-    const pills = [
-      `<button type="button" class="pill${state.track === "" ? " on" : ""}" data-track="">全部<span class="cnt">${d.summary.repo_total}</span></button>`,
-    ].concat(
-      (d.tracks || []).map(
-        (t) => `<button type="button" class="pill${state.track === t.id ? " on" : ""}" data-track="${esc(t.id)}">${esc(t.name)}<span class="cnt">${t.count}</span></button>`
-      )
-    );
-    $("track-pills").innerHTML = pills.join("");
-    if (state.person) {
-      $("who-wrap").hidden = false;
-      $("who-wrap").innerHTML = `<span class="who-chip">筛选人：${esc(state.person)} <button type="button" id="clear-who" aria-label="清除人物筛选">×</button></span>`;
-      $("clear-who").onclick = () => {
-        state.person = "";
-        render();
-      };
+    if (tb.status === "empty" || tb.status === "disabled") {
+      $("task-filters").innerHTML = canWrite
+        ? `<div class="seg-pills"><span class="dim" style="font-size:13px">暂无登记的跨仓任务</span></div><div class="r"><button type="button" class="btn primary" id="toggle-task-form">${state.showTaskForm ? "收起表单" : "+ 新建跨仓任务"}</button></div>`
+        : `<span class="dim" style="font-size:13px">暂无跨仓任务</span>`;
+      $("tasks-body").innerHTML = formHtml + `<div class="empty">只为「跨仓 / 有前后依赖 / 容易撞车」的任务建卡，单仓小修不必登记。支持 CLI（<code>bin/curry-task</code>）或直接点击右上角按钮创建。</div>`;
     } else {
-      $("who-wrap").hidden = true;
-      $("who-wrap").innerHTML = "";
+      $("task-filters").innerHTML = `<div class="seg-pills">${[
+        ["active", "未完成", activeCount, ""],
+        ["ready", "可认领", c.ready || 0, ""],
+        ["in_progress", "推进中", c.in_progress || 0, ""],
+        ["blocked", "被阻塞", c.blocked || 0, "warn"],
+      ].map(([k, lbl, cnt, cls]) => `<button type="button" class="pill ${cls}${state.taskFilter === k ? " on" : ""}" data-task-filter="${k}">${lbl}<span class="cnt">${cnt}</span></button>`).join("")}</div>` +
+        (canWrite ? `<div class="r"><button type="button" class="btn primary" id="toggle-task-form">${state.showTaskForm ? "收起表单" : "+ 新建任务"}</button></div>` : "");
+
+      const allTasks = tb.tasks || [];
+      const matches = (t) => {
+        if (state.person && !matchPerson(t.owner)) return false;
+        return matchQuery(`${t.id} ${t.subject} ${t.owner} ${(t.repos || []).join(" ")} ${(t.refs || []).map((r) => r.label).join(" ")}`);
+      };
+      const filtered = allTasks.filter((t) => {
+        if (!matches(t)) return false;
+        if (state.taskFilter === "active") return t.effective_status !== "completed" && t.effective_status !== "cancelled";
+        return t.effective_status === state.taskFilter;
+      });
+      const doneMatches = state.taskFilter === "active" ? allTasks.filter((t) => (t.effective_status === "completed" || t.effective_status === "cancelled") && matches(t)) : [];
+      const stTxt = {
+        ready: '<span class="acc-txt">可认领</span>',
+        in_progress: '<span class="acc-txt">推进中</span>',
+        blocked: '<span class="warn-txt">被阻塞</span>',
+        completed: '<span class="dim">已完成</span>',
+        cancelled: '<span class="dim">已取消</span>',
+      };
+      const renderRow = (t) => {
+        const refLinks = (t.refs || []).map((r) => extLink(r.url, esc(r.label), "inline-link mono", r.title)).join("");
+        const depTxt = [
+          (t.unmet_blockers || []).length ? `<span class="warn-txt">等 ${esc(t.unmet_blockers.join(","))}</span>` : "",
+          (t.blocks || []).length ? `<span class="dim">解锁 ${esc(t.blocks.join(","))}</span>` : "",
+        ].filter(Boolean).join(" · ");
+        let actHtml = '<span class="dim">-</span>';
+        if (canWrite) {
+          const dis = state.taskBusy === t.id ? " disabled" : "";
+          if (t.effective_status === "ready") actHtml = `<button type="button" class="btn sm"${dis} data-task-act="claim" data-task-id="${esc(t.id)}">认领</button>`;
+          else if (t.effective_status === "in_progress") actHtml = `<button type="button" class="btn sm primary"${dis} data-task-act="done" data-task-id="${esc(t.id)}">完成</button> <button type="button" class="btn sm"${dis} data-task-act="release" data-task-id="${esc(t.id)}">释放</button>`;
+        }
+        return `<tr data-task-row="${esc(t.id)}"${state.highlightTaskId === t.id ? ' class="hl-task"' : ""}>
+          <td class="mono nowrap">${esc(t.id)}</td>
+          <td class="nowrap">${stTxt[t.effective_status] || esc(t.effective_status)}${t.priority ? ` <span class="dim mono">${esc(t.priority)}</span>` : ""}</td>
+          <td class="title-cell"><b>${esc(t.subject)}</b>${refLinks ? `<span class="subline">${refLinks}</span>` : ""}</td>
+          <td class="mono nowrap dim">${(t.repos || []).map(esc).join(", ") || "-"}</td>
+          <td class="nowrap">${t.owner ? whoBtn(t.owner) : '<span class="dim">-</span>'}</td>
+          <td class="nowrap" style="font-size:12px">${depTxt || '<span class="dim">-</span>'}</td>
+          <td class="nowrap">${actHtml}</td>
+          <td class="n dim">${ago(t.updated_at)}</td>
+        </tr>`;
+      };
+      const head = '<thead><tr><th>ID</th><th>状态</th><th>任务</th><th>仓库</th><th>负责人</th><th>依赖</th><th>操作</th><th class="n">更新</th></tr></thead>';
+      const dag = buildDagSvg(allTasks.filter(matches));
+      const tbl = filtered.length ? `<div class="card scroll"><table class="t">${head}<tbody>${filtered.map(renderRow).join("")}</tbody></table></div>` : '<div class="empty">当前筛选条件下没有匹配任务。</div>';
+      const doneFold = doneMatches.length ? `<details class="fold-hint" data-k="tasks-done"><summary>已完成 / 已取消（${doneMatches.length} 项）</summary><div class="card scroll" style="margin-top:8px"><table class="t">${head}<tbody>${doneMatches.map(renderRow).join("")}</tbody></table></div></details>` : "";
+      $("tasks-body").innerHTML = formHtml + dag + tbl + doneFold;
     }
-  }
 
-  function renderKpis(d) {
-    const s = d.summary;
-    const is = d.issues_summary || { assigned: 0, total: 0 };
-    $("kpis").innerHTML = [
-      [`<span class="mono">${s.hotspot_count}</span>`, "多人交汇热点", s.hotspot_count > 0 ? " hot" : ""],
-      [`<span class="mono">${s.people_count}</span>`, `${Math.round(d.window_hours / 24)}天活跃贡献者`, ""],
-      [`<span class="mono">${s.open_pr_count}</span>`, "待合 PR", s.open_pr_count ? " acc" : ""],
-      [`<span class="mono">${s.train_count}</span>`, `合并列车${s.train_cross_repo_count ? `（${s.train_cross_repo_count} 跨仓）` : ""}`, s.train_count ? " hot" : ""],
-      [`<span class="mono">${s.active_branch_count}</span>`, `活跃任务分支${s.active_branch_raw_count > s.active_branch_count ? `（折叠自 ${s.active_branch_raw_count}）` : ""}`, ""],
-      [`<span class="mono">${is.assigned}/${is.total}</span>`, "开放 Issue（已认领/总）", is.total && is.assigned === 0 ? " hot" : ""],
-    ]
-      .map(([val, lbl, cls]) => `<div class="metric${cls}"><b>${val}</b><span>${esc(lbl)}</span></div>`)
-      .join("");
-  }
-
-  function renderHotspots(d) {
-    const list = (d.hotspots || []).filter((h) => {
-      if (!matchTrack(h.track)) return false;
-      if (state.person && !(h.participants || []).some((p) => matchPerson(p.login))) return false;
-      const hay = [
-        h.repo,
-        h.track_name,
-        h.reason,
-        ...(h.participants || []).flatMap((p) => [p.login, ...p.items.map((i) => i.label + " " + i.title)]),
-      ].join(" ");
-      return matchQuery(hay);
-    });
-    $("hotspots-sub").textContent = `${list.length} 个仓库存在并发修改或队列堆积（窗口 ${d.hotspot_hours}h）`;
-    if (!list.length) {
-      $("hotspots-body").innerHTML = '<div class="empty">当前筛选条件下没有检测到多人交汇热点。</div>';
-      return;
-    }
-    $("hotspots-body").innerHTML = `<div class="wall">${list
-      .map((h) => {
-        const rows = (h.participants || [])
-          .map((p) => {
-            const itemsHtml = (p.items || [])
-              .map((it) => {
-                const sub = it.title ? `<span class="t-sub" title="${esc(it.title)}">${esc(it.title)}</span>` : "";
-                return `<div class="pitem">${badgeHtml(it.kind)}${extLink(it.url, esc(it.label), "mono", it.title)}${sub}<span class="age">${ago(it.at)}</span></div>`;
-              })
-              .join("");
-            const more = p.total_items > (p.items || []).length ? `<div class="dim" style="font-size:11px">另有 ${p.total_items - p.items.length} 条</div>` : "";
-            return `<tr><td class="who">${whoBtn(p.login)}</td><td><div class="part-items">${itemsHtml}${more}</div></td></tr>`;
-          })
-          .join("");
-        return `<div class="card hotspot">
-          <h3>${extLink(h.url, esc(h.repo), "title-link")}${h.is_shared ? '<span class="badge sm warn">公共</span>' : ""}<span class="badge sm muted">${esc(h.track_name)}</span><span class="r">${ago(h.latest_at)}</span></h3>
-          <p class="say">${esc(h.reason)}</p>
-          <div class="scroll"><table class="t part-tbl"><tbody>${rows}</tbody></table></div>
-        </div>`;
-      })
-      .join("")}</div>`;
-  }
-
-  function renderProjects(d) {
+    // Org Projects v2: full table ONLY when ok & non-empty; otherwise 1-line collapsed note
     const pb = d.project_board;
-    const sec = $("projects");
-    const jump = $("jump-projects");
+    const pw = $("projects-wrap");
     if (!pb || pb.status === "disabled") {
-      sec.hidden = true;
-      jump.hidden = true;
-      return;
-    }
-    sec.hidden = false;
-    jump.hidden = false;
-    const filtersEl = $("project-filters");
-    const bodyEl = $("projects-body");
-    const subEl = $("projects-sub");
-
-    if (pb.status === "missing_scope") {
-      filtersEl.hidden = true;
-      subEl.textContent = "等待授权 read:project";
-      bodyEl.innerHTML = `<div class="card hint-card"><span class="badge sm warn">未授权</span><span>${esc(pb.message)}</span></div>`;
-      return;
-    }
-    if (pb.status === "empty") {
-      filtersEl.hidden = true;
-      subEl.textContent = "暂无开放项目";
-      bodyEl.innerHTML = `<div class="card hint-card"><span class="badge sm muted">空</span><span>${esc(pb.message)}</span></div>`;
+      pw.innerHTML = "";
       return;
     }
     if (pb.status !== "ok") {
-      filtersEl.hidden = true;
-      subEl.textContent = "拉取异常";
-      bodyEl.innerHTML = `<div class="card hint-card"><span class="badge sm warn">异常</span><span>${esc(pb.message)}</span></div>`;
+      pw.innerHTML = `<details class="fold-hint" data-k="proj-note"><summary>GitHub Org Projects（${pb.status === "empty" ? "暂无开放项目" : pb.status === "missing_scope" ? "未授权 read:project" : "拉取异常"}）</summary><p>${esc(pb.message || "组织下暂无开放的 GitHub Project。")}</p></details>`;
       return;
     }
-
-    const allItems = pb.items || [];
-    const activeCount = allItems.filter((x) => !x.is_done).length;
-    const blockedCount = pb.blocked_count || 0;
-    const draftCount = pb.draft_count || 0;
-    const projLinks = (pb.projects || []).map((p) => extLink(p.url, `${esc(p.title)} (${p.item_count})`, "tag-mini acc")).join(" ");
-
-    const statusPills = [
-      `<button type="button" class="pill${state.projectStatus === "__active__" ? " on" : ""}" data-proj-status="__active__">未完成<span class="cnt">${activeCount}</span></button>`,
-      `<button type="button" class="pill warn${state.projectStatus === "__blocked__" ? " on" : ""}" data-proj-status="__blocked__">阻塞<span class="cnt">${blockedCount}</span></button>`,
-      draftCount ? `<button type="button" class="pill${state.projectStatus === "__draft__" ? " on" : ""}" data-proj-status="__draft__">草稿/未动工<span class="cnt">${draftCount}</span></button>` : "",
-    ]
-      .concat(
-        (pb.by_status || []).map(
-          (s) => `<button type="button" class="pill${state.projectStatus === s.status ? " on" : ""}" data-proj-status="${esc(s.status)}">${esc(s.status)}<span class="cnt">${s.count}</span></button>`
-        )
-      )
-      .filter(Boolean)
-      .join("");
-
-    filtersEl.hidden = false;
-    filtersEl.innerHTML = `<div class="pills">${statusPills}</div><div class="proj-links">${projLinks}</div>`;
-
-    const matchesBase = (it) => {
+    const items = (pb.items || []).filter((it) => {
       if (state.person && !(it.assignees || []).some(matchPerson)) return false;
-      return matchQuery(`${it.project_title} ${it.repo} #${it.number || ""} ${it.title} ${it.status} ${it.priority || ""} ${it.iteration || ""} ${(it.assignees || []).join(" ")} ${(it.labels || []).join(" ")}`);
-    };
-
-    const filtered = allItems.filter((it) => {
-      if (!matchesBase(it)) return false;
       if (state.projectStatus === "__active__") return !it.is_done;
       if (state.projectStatus === "__blocked__") return it.is_blocked && !it.is_done;
-      if (state.projectStatus === "__draft__") return it.kind === "draft";
       return it.status === state.projectStatus;
     });
-    const doneMatches = state.projectStatus === "__active__" ? allItems.filter((it) => it.is_done && matchesBase(it)) : [];
-
-    subEl.textContent = `${(pb.projects || []).length} 个项目 · ${activeCount} 项未完成${blockedCount ? ` · ${blockedCount} 项阻塞` : ""}`;
-    const kindBadge = (it) => (it.kind === "pr" ? (it.is_draft_pr ? badgeHtml("draft") : badgeHtml("pr")) : it.kind === "issue" ? badgeHtml("issue") : '<span class="badge sm muted">草稿</span>');
-    const row = (it) => `<tr>
-      <td class="nowrap"><span class="badge sm ${it.is_blocked && !it.is_done ? "warn" : it.is_done ? "ok" : "acc"}">${esc(it.status)}</span></td>
-      <td class="nowrap">${it.priority ? prioHtml(it.priority) : '<span class="dim">-</span>'}</td>
-      <td class="nowrap">${kindBadge(it)} ${it.repo ? `<span class="mono">${esc(it.repo)}${it.number != null ? "#" + it.number : ""}</span>` : '<span class="dim">跨仓/规划</span>'}</td>
-      <td class="title-cell">${extLink(it.url, esc(it.title))}${it.labels.length ? `<span class="subline">${it.labels.map((l) => `<span class="tag-mini">${esc(l)}</span>`).join(" ")}</span>` : ""}</td>
-      <td class="nowrap">${(it.assignees || []).length ? it.assignees.map(whoBtn).join("、") : '<span class="dim">未指派</span>'}</td>
-      <td class="nowrap dim">${it.iteration ? esc(it.iteration) : "-"}</td>
+    const head = '<thead><tr><th>状态</th><th>标题</th><th>仓库</th><th>负责人</th><th class="n">更新</th></tr></thead>';
+    const rows = items.map((it) => `<tr>
+      <td class="nowrap"><span class="${it.is_blocked && !it.is_done ? "warn-txt" : it.is_done ? "dim" : "acc-txt"}">${esc(it.status)}</span>${it.priority ? ` <span class="dim mono">${esc(it.priority)}</span>` : ""}</td>
+      <td class="title-cell">${extLink(it.url, esc(it.title))}</td>
+      <td class="mono nowrap dim">${it.repo ? `${esc(it.repo)}${it.number != null ? "#" + it.number : ""}` : "-"}</td>
+      <td class="nowrap">${(it.assignees || []).length ? it.assignees.map(whoBtn).join("、") : '<span class="dim">-</span>'}</td>
       <td class="n dim">${ago(it.updated_at)}</td>
-    </tr>`;
-    const head = '<thead><tr><th>状态</th><th>优先级</th><th>类型 / 仓</th><th>标题</th><th>负责人</th><th>迭代</th><th class="n">更新</th></tr></thead>';
-    const mainHtml = filtered.length
-      ? `<div class="card scroll"><table class="t">${head}<tbody>${filtered.map(row).join("")}</tbody></table></div>`
-      : '<div class="empty">当前筛选条件下没有匹配的 GitHub Project 条目。</div>';
-    const doneHtml = doneMatches.length
-      ? `<details class="fold" data-k="proj-done" style="margin-top:8px"><summary>已完成 / 已关闭（${doneMatches.length} 项）</summary><div class="card scroll" style="margin-top:6px"><table class="t">${head}<tbody>${doneMatches.map(row).join("")}</tbody></table></div></details>`
-      : "";
-    bodyEl.innerHTML = mainHtml + doneHtml;
+    </tr>`).join("");
+    pw.innerHTML = `<div class="card scroll"><h3>GitHub Org Projects <small>${(pb.projects || []).map((p) => extLink(p.url, esc(p.title), "inline-link")).join("")}</small></h3>${items.length ? `<table class="t">${head}<tbody>${rows}</tbody></table>` : '<div class="dim" style="font-size:13px">暂无匹配项</div>'}</div>`;
   }
 
-  function renderPeople(d) {
-    const trackMap = {};
-    (d.tracks || []).forEach((t) => {
-      trackMap[t.id] = t.name;
-    });
-    const list = (d.people || []).filter((p) => {
-      if (!matchPerson(p.login)) return false;
-      if (state.track && !(p.tracks || []).includes(state.track)) return false;
-      const hay = [
-        p.login,
-        ...(p.repos || []),
-        ...(p.prs || []).map((x) => `${x.repo} #${x.number} ${x.title} ${x.head_ref}`),
-        ...(p.trains || []).map((x) => `${x.branch} ${x.repos.join(" ")} ${x.headline}`),
-        ...(p.branches || []).map((x) => `${x.repo} ${x.name} ${x.headline}`),
-        ...(p.assigned_issues || []).map((x) => `${x.repo} #${x.number} ${x.title}`),
-        ...(p.recent_main || []).map((x) => `${x.repo} ${x.latest_headline} ${x.latest_release_tag || ""}`),
-      ].join(" ");
-      return matchQuery(hay);
-    });
-    $("people-sub").textContent = `${list.length} 人在推进任务`;
-    if (!list.length) {
-      $("people-body").innerHTML = '<div class="empty">当前筛选条件下没有匹配的活跃贡献者。</div>';
-      return;
-    }
+  // ---------- Tab 3: PR & Issue ----------
 
-    const cards = list.map((p) => {
-      const items = [];
-      (p.tasks || []).forEach((t) => {
-        items.push({ kind: "task", repo: (t.repos || []).join(", ") || "跨仓", label: `${t.id} ${t.subject}`, url: "", extra: t.priority ? prioHtml(t.priority) : "", at: t.updated_at, ts: t.updated_ts || 0 });
-      });
-      (p.prs || []).forEach((pr) => {
-        if (state.track && pr.track !== state.track) return;
-        const sizeTag = pr.additions || pr.deletions ? `<span class="tag-mini"><span class="add">+${pr.additions}</span>/<span class="del">-${pr.deletions}</span></span>` : "";
-        items.push({ kind: pr.is_draft ? "draft" : "pr", repo: pr.repo, label: `#${pr.number} ${pr.title}`, url: pr.url, extra: sizeTag + projTagsHtml(pr), at: pr.updated_at, ts: pr.updated_ts || 0 });
-      });
-      (p.trains || []).forEach((tr) => {
-        if (state.track && !(tr.tracks || []).includes(state.track)) return;
-        items.push({ kind: "train", repo: tr.repos.join(", "), label: `${tr.branch} · ${tr.headline}`, url: tr.url, extra: tr.cross_repo ? `<span class="tag-mini warn">跨 ${tr.repos.length} 仓</span>` : "", at: tr.updated_at, ts: tr.updated_ts || 0 });
-      });
-      (p.branches || []).forEach((br) => {
-        if (state.track && br.track !== state.track) return;
-        items.push({ kind: "branch", repo: br.repo, label: `${br.name}${br.headline ? " · " + br.headline : ""}`, url: br.url, extra: br.collapsed_count ? `<span class="tag-mini" title="${esc((br.collapsed_names || []).join(", "))}">+${br.collapsed_count} 同系列</span>` : "", at: br.committed_at, ts: br.committed_ts || 0 });
-      });
-      (p.assigned_issues || []).forEach((iss) => {
-        if (state.track && iss.track !== state.track) return;
-        items.push({ kind: "issue", repo: iss.repo, label: `#${iss.number} ${iss.title}`, url: iss.url, extra: projTagsHtml(iss), at: iss.updated_at, ts: iss.updated_ts || 0 });
-      });
-      (p.recent_main || []).forEach((rm) => {
-        if (state.track && rm.track !== state.track) return;
-        items.push({ kind: rm.latest_release_tag ? "release" : "main", repo: rm.repo, label: rm.latest_release_tag ? `${rm.latest_release_tag} · ${rm.latest_headline}` : `${rm.commits_7d} 提交 · ${rm.latest_headline}`, url: rm.latest_release_url || rm.latest_url || rm.repo_url, extra: "", at: rm.latest_at, ts: rm.latest_ts || 0 });
-      });
-      items.sort((a, b) => b.ts - a.ts);
+  function renderQueueTab(d) {
+    // 1. Open PRs
+    const prs = (d.prs || []).filter((pr) => matchPerson(pr.author) && matchQuery(`${pr.repo} #${pr.number} ${pr.title} ${pr.author} ${pr.head_ref}`));
+    $("prs-body").innerHTML = `<div class="card scroll"><h3>待合 PR <small>${prs.length} 个</small></h3>${
+      prs.length
+        ? `<table class="t"><thead><tr><th>仓库</th><th>PR</th><th>作者</th><th>状态</th><th class="n">更新</th></tr></thead><tbody>${prs.map((pr) => {
+            const sub = [pr.head_ref, pr.additions || pr.deletions ? `+${pr.additions}/-${pr.deletions}` : ""].filter(Boolean).join(" · ");
+            const marks = [
+              pr.is_draft ? '<span class="mark muted">草稿</span>' : "",
+              pr.project_status ? `<span class="mark ${pr.project_blocked ? "warn" : "acc"}">${esc(pr.project_status)}</span>` : "",
+              ...(pr.task_ids || []).map((id) => `<span class="mark acc mono">${esc(id)}</span>`),
+            ].filter(Boolean).join("");
+            const ci = pr.ci_state === "SUCCESS" ? "CI 通过" : pr.ci_state === "FAILURE" || pr.ci_state === "ERROR" ? '<span class="warn-txt">CI 失败</span>' : pr.ci_state === "PENDING" ? '<span class="acc-txt">运行中</span>' : '<span class="dim">-</span>';
+            return `<tr>
+              <td class="repo-cell">${extLink(pr.repo_url, esc(pr.repo))}</td>
+              <td class="title-cell">${extLink(pr.url, `#${pr.number} ${esc(pr.title)}`)}${marks}<span class="subline mono">${esc(sub)}</span></td>
+              <td class="nowrap">${whoBtn(pr.author)}</td>
+              <td class="nowrap" style="font-size:12px">${ci}</td>
+              <td class="n dim">${ago(pr.updated_at)}</td>
+            </tr>`;
+          }).join("")}</tbody></table>`
+        : '<div class="dim" style="font-size:13px">当前没有待合 PR。</div>'
+    }</div>`;
 
-      const headItems = items.slice(0, 6);
-      const tailItems = items.slice(6);
-      const row = (it) => `<li class="task-row">${badgeHtml(it.kind)}<div class="task-main" title="${esc(it.repo + " " + it.label)}"><span class="task-repo">${esc(it.repo)}</span>${extLink(it.url, esc(it.label))} ${it.extra || ""}</div><span class="task-age">${ago(it.at)}</span></li>`;
-      const c = p.counts || {};
-      const countBits = [c.prs ? `PR ${c.prs}` : "", c.trains ? `列车 ${c.trains}` : "", c.branches ? `分支 ${c.branches}` : "", c.assigned_issues ? `Issue ${c.assigned_issues}` : "", p.commits_7d ? `7天提交 ${p.commits_7d}` : ""].filter(Boolean).join(" · ");
-      const trackTags = (p.tracks || []).slice(0, 3).map((tid) => `<span class="tag-mini">${esc(trackMap[tid] || tid)}</span>`).join("");
-
-      return `<div class="card person">
-        <h3>${whoBtn(p.login)}${trackTags}<span class="r">${ago(p.last_active_at)}</span></h3>
-        <div class="person-meta">${esc(countBits || "近期活跃")}</div>
-        ${headItems.length ? `<ul class="task-list">${headItems.map(row).join("")}</ul>` : '<p class="dim" style="margin:4px 0 0;font-size:12.5px">当前筛选方向下无在途条目</p>'}
-        ${tailItems.length ? `<details class="fold" data-k="p-${esc(p.login)}-more"><summary>展开其余 ${tailItems.length} 条推进项</summary><ul class="task-list">${tailItems.map(row).join("")}</ul></details>` : ""}
-      </div>`;
-    });
-
-    $("people-body").innerHTML = `<div class="wall">${cards.join("")}</div>`;
-  }
-
-  function renderQueue(d) {
-    const prs = (d.prs || []).filter((pr) => matchTrack(pr.track) && matchPerson(pr.author) && matchQuery(`${pr.repo} #${pr.number} ${pr.title} ${pr.author} ${pr.head_ref}`));
-    const trains = (d.trains || []).filter((tr) => (!state.track || (tr.tracks || []).includes(state.track)) && matchPerson(tr.author) && matchQuery(`${tr.branch} ${tr.repos.join(" ")} ${tr.author} ${tr.headline}`));
-    $("queue-sub").textContent = `${prs.length} 个待合 PR · ${trains.length} 条合并列车`;
-
-    const prCard = prs.length
-      ? `<div class="card wide scroll"><h3>待合 PR <span class="badge sm acc">${prs.length}</span></h3>
-        <table class="t"><thead><tr><th>仓库</th><th>PR</th><th>作者</th><th>分支</th><th class="n">改动</th><th>状态</th><th class="n">更新</th></tr></thead><tbody>
-        ${prs.map((pr) => `<tr>
-          <td class="repo-cell">${extLink(pr.repo_url, esc(pr.repo))}</td>
-          <td class="title-cell">${extLink(pr.url, `#${pr.number} ${esc(pr.title)}`)} ${pr.is_draft ? '<span class="badge sm muted">草稿</span>' : ""}${projTagsHtml(pr)}${taskIdsHtml(pr)}</td>
-          <td class="nowrap">${whoBtn(pr.author)}</td>
-          <td class="mono nowrap">${esc(pr.head_ref)}</td>
-          <td class="n"><span class="add">+${pr.additions}</span>/<span class="del">-${pr.deletions}</span></td>
-          <td class="nowrap">${ciHtml(pr.ci_state)}</td>
-          <td class="n dim">${ago(pr.updated_at)}</td>
-        </tr>`).join("")}
-        </tbody></table></div>`
-      : '<div class="empty">当前筛选条件下没有待合 PR。</div>';
-
-    const trainCard = trains.length
-      ? `<div class="card wide scroll"><h3>合并列车队列（train/*） <span class="badge sm warn">${trains.length}</span></h3>
-        <table class="t"><thead><tr><th>列车分支</th><th>涉及仓库</th><th>作者</th><th>最新提交</th><th class="n">更新</th></tr></thead><tbody>
-        ${trains.map((tr) => `<tr>
-          <td class="nowrap">${extLink(tr.url, esc(tr.branch), "mono")} ${tr.cross_repo ? `<span class="badge sm warn">跨 ${tr.repos.length} 仓</span>` : ""}</td>
-          <td class="mono nowrap">${tr.repos.map((r) => esc(r)).join(", ")}</td>
+    // 2. Waiting merge trains (only shown when non-empty)
+    const trains = (d.trains || []).filter((tr) => matchPerson(tr.author) && matchQuery(`${tr.branch} ${tr.repos.join(" ")} ${tr.author} ${tr.headline}`));
+    $("trains-body").innerHTML = trains.length
+      ? `<div class="card scroll"><h3>合并列车队列 <small>${trains.length} 条 train/* 等待合入</small></h3><table class="t"><thead><tr><th>分支</th><th>仓库</th><th>作者</th><th>最新提交</th><th class="n">更新</th></tr></thead><tbody>${trains.map((tr) => `<tr>
+          <td class="nowrap">${extLink(tr.url, esc(tr.branch), "mono")}${tr.cross_repo ? `<span class="mark warn">跨 ${tr.repos.length} 仓</span>` : ""}</td>
+          <td class="mono nowrap dim">${tr.repos.map(esc).join(", ")}</td>
           <td class="nowrap">${whoBtn(tr.author)}</td>
           <td class="title-cell">${esc(tr.headline)}</td>
           <td class="n dim">${ago(tr.updated_at)}</td>
-        </tr>`).join("")}
-        </tbody></table></div>`
-      : '<div class="empty">当前筛选条件下没有等待中的合并列车分支。</div>';
+        </tr>`).join("")}</tbody></table></div>`
+      : "";
 
-    $("queue-body").innerHTML = `<div class="wall">${prCard}${trainCard}</div>`;
-  }
-
-  function renderIssues(d) {
+    // 3. Open Issues pool (clean segmented toggle + repo dropdown!)
     const is = d.issues_summary || { total: 0, assigned: 0, unassigned: 0, by_repo: [] };
+    const filtered = (d.issues || []).filter((iss) => {
+      if (state.issueRepo && iss.repo !== state.issueRepo) return false;
+      if (state.issueMode === "unassigned" && iss.assignees.length > 0) return false;
+      if (state.issueMode === "assigned" && iss.assignees.length === 0) return false;
+      if (state.person && !(matchPerson(iss.author) || (iss.assignees || []).some(matchPerson))) return false;
+      return matchQuery(`${iss.repo} #${iss.number} ${iss.title} ${iss.author} ${(iss.assignees || []).join(" ")}`);
+    });
+    const shown = filtered.slice(0, state.issueExpand ? filtered.length : 15);
+    const repoOpts = ['<option value="">全部仓库</option>']
+      .concat((is.by_repo || []).map((r) => `<option value="${esc(r.repo)}"${state.issueRepo === r.repo ? " selected" : ""}>${esc(r.repo)} (${r.total})</option>`))
+      .join("");
     const modePills = [
       ["unassigned", "未认领", is.unassigned, "warn"],
       ["assigned", "已认领", is.assigned, ""],
       ["all", "全部", is.total, ""],
     ].map(([k, lbl, cnt, cls]) => `<button type="button" class="pill ${cls}${state.issueMode === k ? " on" : ""}" data-issue-mode="${k}">${lbl}<span class="cnt">${cnt}</span></button>`).join("");
-    const repoPills = [`<button type="button" class="pill${state.issueRepo === "" ? " on" : ""}" data-issue-repo="">全部仓库</button>`]
-      .concat((is.by_repo || []).slice(0, 6).map((r) => `<button type="button" class="pill${state.issueRepo === r.repo ? " on" : ""}" data-issue-repo="${esc(r.repo)}">${esc(r.repo)}<span class="cnt">${r.total}</span></button>`))
-      .join("");
-    $("issue-filters").innerHTML = `<div class="pills">${modePills}</div><div class="pills">${repoPills}</div>`;
-
-    const list = (d.issues || []).filter((iss) => {
-      if (!matchTrack(iss.track)) return false;
-      if (state.issueRepo && iss.repo !== state.issueRepo) return false;
-      if (state.issueMode === "unassigned" && iss.assignees.length > 0) return false;
-      if (state.issueMode === "assigned" && iss.assignees.length === 0) return false;
-      if (state.person && !(matchPerson(iss.author) || (iss.assignees || []).some(matchPerson))) return false;
-      return matchQuery(`${iss.repo} #${iss.number} ${iss.title} ${iss.author} ${(iss.assignees || []).join(" ")} ${(iss.labels || []).join(" ")}`);
-    });
-    $("issues-sub").textContent = `${list.length} 条匹配（全组织共 ${is.total}，已认领 ${is.assigned}，未认领 ${is.unassigned}）`;
-    if (!list.length) {
-      $("issues-body").innerHTML = '<div class="empty">当前筛选条件下没有开放 Issue。</div>';
-      return;
-    }
-
-    const shown = list.slice(0, state.issueExpand ? list.length : 15);
-    const moreBtn = list.length > 15 ? `<div style="margin-top:8px"><button type="button" class="btn" id="toggle-issues">${state.issueExpand ? "收起到前 15 条" : `显示全部 ${list.length} 条（还有 ${list.length - 15} 条）`}</button></div>` : "";
-    $("issues-body").innerHTML = `<div class="card scroll">
-      <table class="t"><thead><tr><th>仓库</th><th>Issue</th><th>认领人</th><th>提出人</th><th class="n">更新</th></tr></thead><tbody>
-      ${shown.map((iss) => `<tr>
+    const moreBtn = filtered.length > 15 ? `<div style="margin-top:10px"><button type="button" class="btn" id="toggle-issues">${state.issueExpand ? "收起到前 15 条" : `显示全部 ${filtered.length} 条`}</button></div>` : "";
+    $("issues-wrap").innerHTML = `<div class="card scroll">
+      <h3>开放 Issue <small>${filtered.length} 条匹配</small></h3>
+      <div class="subbar"><div class="seg-pills">${modePills}</div><div class="r"><select class="sel" id="issue-repo-sel" aria-label="按仓库筛选 Issue">${repoOpts}</select></div></div>
+      ${shown.length ? `<table class="t"><thead><tr><th>仓库</th><th>Issue</th><th>认领人</th><th>提出人</th><th class="n">更新</th></tr></thead><tbody>${shown.map((iss) => `<tr>
         <td class="repo-cell">${extLink(iss.repo_url, esc(iss.repo))}</td>
-        <td class="title-cell">${extLink(iss.url, `#${iss.number} ${esc(iss.title)}`)}${projTagsHtml(iss)}${taskIdsHtml(iss)}${iss.labels.length ? `<span class="subline">${iss.labels.map((l) => `<span class="tag-mini">${esc(l)}</span>`).join(" ")}</span>` : ""}</td>
-        <td class="nowrap">${iss.assignees.length ? iss.assignees.map(whoBtn).join("、") : '<span class="badge sm warn">未认领</span>'}</td>
-        <td class="nowrap">${whoBtn(iss.author)}</td>
+        <td class="title-cell">${extLink(iss.url, `#${iss.number} ${esc(iss.title)}`)}${iss.project_status ? `<span class="mark ${iss.project_blocked ? "warn" : "acc"}">${esc(iss.project_status)}</span>` : ""}${(iss.task_ids || []).map((id) => `<span class="mark acc mono">${esc(id)}</span>`).join("")}</td>
+        <td class="nowrap">${iss.assignees.length ? iss.assignees.map(whoBtn).join("、") : '<span class="warn-txt" style="font-size:12px">未认领</span>'}</td>
+        <td class="nowrap dim">${whoBtn(iss.author)}</td>
         <td class="n dim">${ago(iss.updated_at)}</td>
-      </tr>`).join("")}
-      </tbody></table>${moreBtn}</div>`;
-    const tb = $("toggle-issues");
-    if (tb) tb.onclick = () => { state.issueExpand = !state.issueExpand; renderIssues(state.data); bindDynamicEvents(); };
+      </tr>`).join("")}</tbody></table>${moreBtn}` : '<div class="dim" style="font-size:13px">当前筛选条件下没有开放 Issue。</div>'}
+    </div>`;
   }
 
-  function renderRepos(d) {
+  // ---------- Tab 4: 仓库总览 ----------
+
+  function renderReposTab(d) {
+    $("track-pills").innerHTML = `<div class="seg-pills">${[
+      `<button type="button" class="pill${state.track === "" ? " on" : ""}" data-track="">全部<span class="cnt">${d.summary.repo_total}</span></button>`,
+    ].concat((d.tracks || []).map((t) => `<button type="button" class="pill${state.track === t.id ? " on" : ""}" data-track="${esc(t.id)}">${esc(t.name)}<span class="cnt">${t.count}</span></button>`)).join("")}</div>`;
+
     const filtered = (d.repos || []).filter((r) => {
-      if (!matchTrack(r.track)) return false;
+      if (state.track && r.track !== state.track) return false;
       if (state.person && !(r.authors_7d || []).some(matchPerson)) return false;
       const lc = r.latest_commit || {};
-      return matchQuery(`${r.name} ${r.description} ${r.track_name} ${lc.headline || ""} ${(r.authors_7d || []).join(" ")}`);
+      return matchQuery(`${r.name} ${r.description} ${lc.headline || ""} ${(r.authors_7d || []).join(" ")}`);
     });
     const active = filtered.filter((r) => !r.is_quiet);
     const quiet = filtered.filter((r) => r.is_quiet);
-    $("repos-sub").textContent = `${active.length} 个活跃仓，${quiet.length} 个静默仓（>${d.quiet_days} 天无推送且无 PR/列车）`;
-
     const byTrack = new Map();
     active.forEach((r) => {
       if (!byTrack.has(r.track)) byTrack.set(r.track, []);
       byTrack.get(r.track).push(r);
     });
+
     const repoRow = (r) => {
-      const tags = [`<span class="tag-mini">${r.is_private ? "私有" : "公开"}</span>`, r.is_shared ? '<span class="badge sm warn">公共</span>' : ""].filter(Boolean).join(" ");
+      const marks = [
+        r.is_shared ? '<span class="mark warn">公共</span>' : "",
+        !r.is_private ? '<span class="mark muted">公开</span>' : "",
+      ].filter(Boolean).join("");
       const authList = r.authors_72h && r.authors_72h.length ? r.authors_72h : r.authors_7d || [];
       const authHtml = authList.length ? authList.slice(0, 4).map(whoBtn).join("、") + (authList.length > 4 ? ` <span class="dim">+${authList.length - 4}</span>` : "") : '<span class="dim">-</span>';
-      const wipBits = [
-        r.open_pr_count ? `<span class="badge sm acc">PR ${r.open_pr_count}</span>` : "",
-        r.train_count ? `<span class="badge sm warn">列车 ${r.train_count}</span>` : "",
-        r.active_branch_count ? `<span class="badge sm muted">分支 ${r.active_branch_count}</span>` : "",
-        r.open_issue_count ? `<span class="tag-mini">Issue ${r.assigned_issue_count}/${r.open_issue_count}</span>` : "",
-      ].filter(Boolean).join(" ");
+      const wip = [
+        r.open_pr_count ? `<span class="acc-txt">${r.open_pr_count} PR</span>` : "",
+        r.train_count ? `<span class="warn-txt">${r.train_count} 列车</span>` : "",
+        r.open_issue_count ? `<span class="dim">${r.open_issue_count} Issue</span>` : "",
+      ].filter(Boolean).join(" · ");
       let latest = '<span class="dim">暂无提交</span>';
       if (r.latest_commit && r.latest_commit.headline) {
-        const rel = r.latest_release ? `<span class="badge sm ok">${esc(r.latest_release.tag)}</span> ` : "";
-        latest = `${rel}${extLink(r.latest_commit.url, esc(r.latest_commit.headline))} <span class="subline">${esc(r.latest_commit.sha)} · ${esc(r.latest_commit.author)} · ${ago(r.latest_commit.committed_at)}</span>`;
+        const rel = r.latest_release ? `<span class="acc-txt mono">${esc(r.latest_release.tag)}</span> · ` : "";
+        latest = `${rel}${extLink(r.latest_commit.url, esc(r.latest_commit.headline))}<span class="subline">${esc(r.latest_commit.author)} · ${ago(r.latest_commit.committed_at)}</span>`;
       } else if (r.latest_release) {
-        latest = extLink(r.latest_release.url, esc(r.latest_release.tag));
+        latest = extLink(r.latest_release.url, esc(r.latest_release.tag), "mono");
       }
       return `<tr>
-        <td class="repo-cell">${extLink(r.url, esc(r.name))}<div style="margin-top:2px;display:flex;flex-wrap:wrap;gap:3px">${tags}</div></td>
+        <td class="repo-cell">${extLink(r.url, esc(r.name))}${marks}</td>
         <td>${authHtml}</td>
-        <td class="nowrap">${wipBits || '<span class="dim">-</span>'}</td>
-        <td class="n mono">${r.commits_7d}</td>
+        <td class="nowrap" style="font-size:12.5px">${wip || '<span class="dim">-</span>'}</td>
         <td class="title-cell">${latest}</td>
       </tr>`;
     };
 
     const groupsHtml = (d.tracks || [])
       .filter((t) => byTrack.has(t.id) && byTrack.get(t.id).length)
-      .map((t) => `<div class="card scroll repo-group"><h3>${esc(t.name)} <small>${byTrack.get(t.id).length} 仓</small></h3><table class="t"><thead><tr><th>仓库</th><th>活跃人</th><th>在途任务</th><th class="n">7天提交</th><th>最新进展</th></tr></thead><tbody>${byTrack.get(t.id).map(repoRow).join("")}</tbody></table></div>`)
+      .map((t) => `<div class="card scroll repo-group"><h3>${esc(t.name)} <small>${byTrack.get(t.id).length} 仓</small></h3><table class="t"><thead><tr><th>仓库</th><th>活跃人</th><th>在途</th><th>最新进展</th></tr></thead><tbody>${byTrack.get(t.id).map(repoRow).join("")}</tbody></table></div>`)
       .join("");
     const quietHtml = quiet.length
-      ? `<details class="fold" data-k="repos-quiet" style="margin-top:12px"><summary>静默仓库（${quiet.length} 个，近 ${d.quiet_days} 天无推送且无在途 PR / 列车）</summary>
-        <div class="card scroll" style="margin-top:6px"><table class="t"><thead><tr><th>仓库</th><th>方向</th><th>活跃人</th><th class="n">开放 Issue</th><th>最新提交 / 推送</th></tr></thead><tbody>
-        ${quiet.map((r) => `<tr>
-          <td class="repo-cell">${extLink(r.url, esc(r.name))} <span class="tag-mini">${r.is_private ? "私有" : "公开"}</span></td>
-          <td class="dim nowrap">${esc(r.track_name)}</td>
-          <td>${(r.authors_7d || []).length ? r.authors_7d.map(whoBtn).join("、") : '<span class="dim">-</span>'}</td>
-          <td class="n mono">${r.open_issue_count}</td>
-          <td class="title-cell">${r.latest_commit ? `${extLink(r.latest_commit.url, esc(r.latest_commit.headline))} <span class="subline">${ago(r.pushed_at || r.latest_commit.committed_at)}</span>` : '<span class="dim">空仓库</span>'}</td>
-        </tr>`).join("")}
-        </tbody></table></div></details>`
+      ? `<details class="fold-hint" data-k="repos-quiet"><summary>静默仓库（${quiet.length} 个，近 ${d.quiet_days} 天无推送且无 PR / 列车）</summary><div class="card scroll" style="margin-top:8px"><table class="t"><thead><tr><th>仓库</th><th>方向</th><th class="n">Issue</th><th>最新推送</th></tr></thead><tbody>${quiet.map((r) => `<tr><td class="repo-cell">${extLink(r.url, esc(r.name))}${!r.is_private ? '<span class="mark muted">公开</span>' : ""}</td><td class="dim nowrap">${esc(r.track_name)}</td><td class="n mono">${r.open_issue_count}</td><td class="dim">${r.pushed_at ? ago(r.pushed_at) : "空仓库"}</td></tr>`).join("")}</tbody></table></div></details>`
       : "";
     $("repos-body").innerHTML = (groupsHtml || '<div class="empty">当前筛选条件下没有活跃仓库。</div>') + quietHtml;
   }
 
   function bindDynamicEvents() {
-    document.querySelectorAll("[data-track]").forEach((btn) => {
-      btn.onclick = () => { state.track = btn.dataset.track; render(); };
+    document.querySelectorAll("[data-hotspot]").forEach((btn) => {
+      btn.onclick = () => {
+        const repo = btn.dataset.hotspot;
+        state.expandedHotspot = state.expandedHotspot === repo ? "" : repo;
+        renderPeopleTab(state.data);
+        bindDynamicEvents();
+      };
     });
     document.querySelectorAll("[data-person]").forEach((btn) => {
       btn.onclick = () => {
@@ -2802,8 +2745,15 @@ query($org: String!) {
         render();
       };
     });
+    document.querySelectorAll("[data-jump-tab]").forEach((btn) => {
+      btn.onclick = () => {
+        if (btn.dataset.jumpPerson) state.person = btn.dataset.jumpPerson;
+        switchTab(btn.dataset.jumpTab, true);
+        render();
+      };
+    });
     document.querySelectorAll("[data-task-filter]").forEach((btn) => {
-      btn.onclick = () => { state.taskFilter = btn.dataset.taskFilter; renderTasks(state.data); bindDynamicEvents(); };
+      btn.onclick = () => { state.taskFilter = btn.dataset.taskFilter; renderTasksTab(state.data); bindDynamicEvents(); };
     });
     document.querySelectorAll("[data-task-act]").forEach((btn) => {
       btn.onclick = () => mutateTask(btn.dataset.taskId, btn.dataset.taskAct);
@@ -2812,30 +2762,28 @@ query($org: String!) {
       node.onclick = () => {
         const tid = node.dataset.dagId;
         state.highlightTaskId = state.highlightTaskId === tid ? "" : tid;
-        renderTasks(state.data);
+        renderTasksTab(state.data);
         bindDynamicEvents();
         const row = document.querySelector(`[data-task-row="${CSS.escape(tid)}"]`);
         if (row) row.scrollIntoView({ behavior: "smooth", block: "center" });
       };
     });
     const tToggle = $("toggle-task-form");
-    if (tToggle) {
-      tToggle.onclick = () => { state.showTaskForm = !state.showTaskForm; renderTasks(state.data); bindDynamicEvents(); };
-    }
+    if (tToggle) tToggle.onclick = () => { state.showTaskForm = !state.showTaskForm; renderTasksTab(state.data); bindDynamicEvents(); };
     const tCancel = $("tf-cancel");
-    if (tCancel) {
-      tCancel.onclick = () => { state.showTaskForm = false; renderTasks(state.data); bindDynamicEvents(); };
-    }
+    if (tCancel) tCancel.onclick = () => { state.showTaskForm = false; renderTasksTab(state.data); bindDynamicEvents(); };
     const tForm = $("task-create-form");
     if (tForm) tForm.addEventListener("submit", submitNewTask);
-    document.querySelectorAll("[data-proj-status]").forEach((btn) => {
-      btn.onclick = () => { state.projectStatus = btn.dataset.projStatus; renderProjects(state.data); bindDynamicEvents(); };
-    });
+
     document.querySelectorAll("[data-issue-mode]").forEach((btn) => {
-      btn.onclick = () => { state.issueMode = btn.dataset.issueMode; state.issueExpand = false; renderIssues(state.data); bindDynamicEvents(); };
+      btn.onclick = () => { state.issueMode = btn.dataset.issueMode; state.issueExpand = false; renderQueueTab(state.data); bindDynamicEvents(); };
     });
-    document.querySelectorAll("[data-issue-repo]").forEach((btn) => {
-      btn.onclick = () => { state.issueRepo = btn.dataset.issueRepo; state.issueExpand = false; renderIssues(state.data); bindDynamicEvents(); };
+    const sel = $("issue-repo-sel");
+    if (sel) sel.onchange = () => { state.issueRepo = sel.value; state.issueExpand = false; renderQueueTab(state.data); bindDynamicEvents(); };
+    const tb = $("toggle-issues");
+    if (tb) tb.onclick = () => { state.issueExpand = !state.issueExpand; renderQueueTab(state.data); bindDynamicEvents(); };
+    document.querySelectorAll("[data-track]").forEach((btn) => {
+      btn.onclick = () => { state.track = btn.dataset.track; renderReposTab(state.data); bindDynamicEvents(); };
     });
   }
 
@@ -2843,23 +2791,30 @@ query($org: String!) {
     const d = state.data;
     if (!d) return;
     const openDetails = new Set([...document.querySelectorAll("details[open][data-k]")].map((el) => el.dataset.k));
-    $("page-title").textContent = d.title || `${d.org} 协同看板`;
-    document.title = d.title || `${d.org} 协同看板`;
-    const cfgLabel = d.config_loaded ? "私有配置已加载" : "通用分组模式";
-    $("sub").textContent = `${d.viewer_login ? "@" + d.viewer_login + " · " : ""}${d.summary.people_count} 人活跃 · ${d.summary.repo_active}/${d.summary.repo_total} 仓有动态 · ${cfgLabel}`;
-    $("at").innerHTML = `<span>数据 ${ago(d.generated_at)}</span>`;
+    updateHeaderSummary();
 
-    renderToolbar(d);
-    renderKpis(d);
-    renderHotspots(d);
-    renderTasks(d);
-    renderProjects(d);
-    renderPeople(d);
-    renderQueue(d);
-    renderIssues(d);
-    renderRepos(d);
+    const s = d.summary;
+    const activeTasks = (s.task_ready || 0) + (s.task_in_progress || 0) + (s.task_blocked || 0);
+    $("cnt-people").textContent = String(s.people_count || 0);
+    $("cnt-tasks").textContent = activeTasks > 0 ? String(activeTasks) : "";
+    $("cnt-queue").textContent = `${s.open_pr_count || 0}·${s.open_issue_count || 0}`;
+    $("cnt-repos").textContent = `${s.repo_active}/${s.repo_total}`;
+
+    if (state.person) {
+      $("who-wrap").hidden = false;
+      $("who-wrap").innerHTML = `<span class="who-chip">${esc(state.person)} <button type="button" id="clear-who" aria-label="清除人物筛选">×</button></span>`;
+      $("clear-who").onclick = () => { state.person = ""; render(); };
+    } else {
+      $("who-wrap").hidden = true;
+      $("who-wrap").innerHTML = "";
+    }
+
+    switchTab(state.tab, false);
+    renderPeopleTab(d);
+    renderTasksTab(d);
+    renderQueueTab(d);
+    renderReposTab(d);
     bindDynamicEvents();
-    updateStatusPills();
 
     document.querySelectorAll("details[data-k]").forEach((el) => {
       if (openDetails.has(el.dataset.k)) el.open = true;
@@ -2882,7 +2837,6 @@ query($org: String!) {
       submitBtn.disabled = true;
       submitBtn.textContent = "连接中…";
     }
-    updateStatusPills();
     const t0 = Date.now();
     const { repo: cfgRepo, path: cfgPath } = parseConfigSpec(state.settings.configSpec);
 
@@ -2895,9 +2849,6 @@ query($org: String!) {
         onProgress: (msg) => {
           $("auth-progress").textContent = msg;
           $("auth-progress").hidden = false;
-          if (!isManual && state.data) {
-            $("auto-pill").textContent = msg;
-          }
         },
       });
       state.data = board;
@@ -2906,29 +2857,32 @@ query($org: String!) {
       state.lastError = "";
       showBoardView();
       render();
-      if (isManual) showToast(`已刷新（${((Date.now() - t0) / 1000).toFixed(1)}s）`, false);
+      if (isManual) showToast(`已更新（${((Date.now() - t0) / 1000).toFixed(1)}s）`, false);
     } catch (e) {
       state.lastError = String(e.message || e);
-      if (!state.data || e.code === "INVALID_TOKEN") {
-        showAuthView(state.lastError);
-      } else {
-        showToast("刷新失败：" + state.lastError, true);
-      }
+      if (!state.data || e.code === "INVALID_TOKEN") showAuthView(state.lastError);
+      else showToast("刷新失败：" + state.lastError, true);
     } finally {
       state.loading = false;
       $("auth-progress").hidden = true;
       btn.disabled = false;
-      btn.textContent = "↻ 刷新数据";
+      btn.textContent = "↻ 刷新";
       if (submitBtn) {
         submitBtn.disabled = false;
         submitBtn.textContent = "连接并加载看板";
       }
-      updateStatusPills();
+      updateHeaderSummary();
     }
   }
 
   function boot() {
     initTheme();
+    document.querySelectorAll("[data-tab]").forEach((btn) => {
+      btn.onclick = () => switchTab(btn.dataset.tab, true);
+    });
+    window.addEventListener("hashchange", () => {
+      if (state.data) switchTab(initialTabFromHash(), false);
+    });
 
     $("auth-form").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -2940,7 +2894,7 @@ query($org: String!) {
         autoRefresh: $("in-autorefresh").checked,
       };
       if (!state.settings.token) {
-        showAuthView("请粘贴你的 GitHub Personal Access Token（需勾选 repo、read:org，可选 read:project）。");
+        showAuthView("请粘贴你的 GitHub Personal Access Token。");
         return;
       }
       saveSettings(state.settings);
@@ -2952,19 +2906,12 @@ query($org: String!) {
       state.settings = Object.assign(loadSettings(), { token: "" });
       state.data = null;
       showAuthView("");
-      showToast("已清除本地 Token", false);
+      showToast("已退出并清除 Token", false);
     };
     $("back-to-board-btn").onclick = () => {
       if (state.data) showBoardView();
     };
     $("settings-btn").onclick = () => showAuthView("");
-    $("logout-btn").onclick = () => {
-      clearSettings();
-      state.settings = Object.assign(loadSettings(), { token: "" });
-      state.data = null;
-      showAuthView("");
-      showToast("已退出并清除本地 Token", false);
-    };
     $("refresh-btn").onclick = () => refreshBoard(true);
 
     let searchTimer = null;
@@ -2983,29 +2930,19 @@ query($org: String!) {
         state.pendingDeferredRefresh = true;
         return;
       }
-      if (Date.now() - state.lastRefreshOkAt >= AUTO_REFRESH_MS) {
-        refreshBoard(false);
-      }
+      if (Date.now() - state.lastRefreshOkAt >= AUTO_REFRESH_MS) refreshBoard(false);
     }, 30000);
 
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden && state.data && state.settings.autoRefresh && state.settings.token) {
-        if (state.pendingDeferredRefresh || Date.now() - state.lastRefreshOkAt >= AUTO_REFRESH_MS) {
-          refreshBoard(false);
-        }
+        if (state.pendingDeferredRefresh || Date.now() - state.lastRefreshOkAt >= AUTO_REFRESH_MS) refreshBoard(false);
       }
     });
 
-    if (state.settings.token) {
-      refreshBoard(false);
-    } else {
-      showAuthView("");
-    }
+    if (state.settings.token) refreshBoard(false);
+    else showAuthView("");
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", boot);
-  } else {
-    boot();
-  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
 })(typeof window !== "undefined" ? window : globalThis);

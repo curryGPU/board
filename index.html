@@ -8,30 +8,148 @@
 <meta name="theme-color" content="#2747B0">
 <link rel="stylesheet" href="./kit.css">
 <style>
+/* Calm 4-tab layout — strictly 2 semantic accents: --accent (active/PR/task) and --warn (collision/blocked/train) */
+.wrap { max-width: 72rem; }
 .mono { font-family: var(--mono); font-size: 12px; }
 .dim { color: var(--ink-3); }
-.stale { color: var(--warn); font-weight: 600; }
-.top-acts { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.top .dl { margin-left: 2px; }
-.btn { font: 600 12px var(--sans); padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+.acc-txt { color: var(--accent); font-weight: 600; }
+.warn-txt { color: var(--warn); font-weight: 600; }
+.nowrap { white-space: nowrap; }
+[hidden] { display: none !important; }
+
+/* Header: minimal single row */
+.top { align-items: center; gap: 6px 14px; padding: 18px 0 14px; border-bottom: 1px solid var(--line); }
+.top h1 { font-size: 20px; letter-spacing: -0.01em; }
+.top .sub { font-size: 12.5px; color: var(--ink-3); }
+.top-acts { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.btn { font: 500 12.5px var(--sans); padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); cursor: pointer; white-space: nowrap; }
 .btn:hover { border-color: var(--accent); color: var(--accent); }
-.btn:disabled { opacity: .6; cursor: default; }
+.btn:disabled { opacity: .55; cursor: default; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
 .btn.primary:hover { filter: brightness(1.06); color: var(--surface); }
 .btn.danger { color: var(--warn); }
 .btn.danger:hover { border-color: var(--warn); }
+.btn.sm { font-size: 11.5px; padding: 2px 8px; }
+.toast { font-size: 12px; color: var(--accent); margin-right: 4px; }
+.toast.err { color: var(--warn); }
 
-/* 登录 / 连接卡片 */
-.auth-wrap { max-width: 600px; margin: 28px auto 0; }
+/* 4-Tab underline bar */
+.tab-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; border-bottom: 1px solid var(--line); margin-top: 2px; }
+.tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; }
+.tab { position: relative; border: 0; background: transparent; padding: 11px 12px; font: 500 13.5px var(--sans); color: var(--ink-2); cursor: pointer; white-space: nowrap; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tab:hover { color: var(--ink); }
+.tab.on { color: var(--ink); font-weight: 700; border-bottom-color: var(--accent); }
+.tab .cnt { margin-left: 5px; font: 500 11.5px var(--mono); color: var(--ink-3); }
+.tab.on .cnt { color: var(--accent); }
+.tab-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.search { width: 220px; font: 12.5px var(--sans); padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
+.search:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.who-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 600 12px var(--sans); white-space: nowrap; }
+.who-chip button { border: 0; background: transparent; color: var(--accent); font: 700 13px var(--sans); padding: 0; cursor: pointer; line-height: 1; }
+.who-link { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; text-align: left; }
+.who-link:hover, .who-link.active { color: var(--accent); }
+.who-link.active { font-weight: 700; }
+
+/* Panels */
+.panel { margin-top: 18px; }
+.card { padding: 14px 16px; }
+.card h3 { font-size: 13.5px; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+.card h3 small { font-weight: 400; color: var(--ink-3); font-size: 12px; }
+.wall { gap: 14px; }
+.sec-gap { margin-top: 20px; }
+
+/* Tab 1: slim collision strip */
+.collision-strip { background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--r); padding: 10px 14px; margin-bottom: 16px; }
+.collision-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; color: var(--ink-2); }
+.collision-head .lbl { color: var(--warn); font-weight: 600; white-space: nowrap; }
+.c-chip { font: 500 12px var(--mono); padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+.c-chip:hover { border-color: var(--warn); color: var(--warn); }
+.c-chip.on { background: color-mix(in srgb, var(--warn) 14%, transparent); border-color: var(--warn); color: var(--warn); font-weight: 600; }
+.c-chip span { color: var(--ink-3); font-family: var(--sans); font-size: 11.5px; margin-left: 2px; }
+.c-chip.on span { color: var(--warn); }
+.collision-detail { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+
+/* Tab 1: calm person cards */
+.person-card h3 { margin: 0; font-size: 15px; display: flex; align-items: baseline; gap: 8px; }
+.person-card h3 .age { margin-left: auto; font: 400 12px var(--sans); color: var(--ink-3); white-space: nowrap; }
+.person-sub { margin: 2px 0 12px; font-size: 12.5px; color: var(--ink-3); }
+.ws-list { list-style: none; margin: 0; padding: 0; }
+.ws-row { display: grid; grid-template-columns: minmax(76px, 96px) minmax(0, 1fr) auto; gap: 8px 10px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.ws-row:first-child { border-top: 0; padding-top: 2px; }
+.ws-repo { font: 500 12px var(--mono); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-main { min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; }
+.ws-main a, .ws-main .ws-txt { color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ws-main a:hover { color: var(--accent); text-decoration: underline; }
+.ws-kind { flex: none; font: 600 11.5px var(--sans); white-space: nowrap; }
+.ws-kind.acc { color: var(--accent); }
+.ws-kind.warn { color: var(--warn); }
+.ws-kind.muted { color: var(--ink-3); font-weight: 500; }
+.ws-age { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
+.ws-more-link { border: 0; background: transparent; padding: 0; font: 500 12px var(--sans); color: var(--accent); cursor: pointer; flex: none; }
+.ws-more-link:hover { text-decoration: underline; }
+.person-card details.fold { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.person-card details.fold > summary { font-weight: 500; color: var(--ink-3); }
+.branch-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 12px; color: var(--ink-2); }
+.branch-list li { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.branch-list a { color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.branch-list a:hover { color: var(--accent); text-decoration: underline; }
+
+/* Subbars & filters */
+.subbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 12px; }
+.seg-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pill { font: 500 12px var(--sans); padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+.pill:hover { border-color: var(--accent); color: var(--accent); }
+.pill.on { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 600; }
+.pill.warn.on { background: var(--warn); border-color: var(--warn); color: var(--surface); }
+.pill .cnt { font: 400 11px var(--mono); opacity: .82; margin-left: 3px; }
+.sel { font: 12.5px var(--sans); padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.subbar .r { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+/* Tables */
+table.t td { padding: 8px 10px; vertical-align: top; }
+table.t th { padding: 5px 10px 7px; }
+table.t td:first-child, table.t th:first-child { padding-left: 0; }
+.t .title-cell { min-width: 220px; max-width: 480px; }
+.t .title-cell a { color: var(--ink); text-decoration: none; font-weight: 500; }
+.t .title-cell a:hover { color: var(--accent); text-decoration: underline; }
+.t .subline { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 460px; }
+.t .repo-cell { white-space: nowrap; }
+.t .repo-cell a { font: 600 12.5px var(--mono); color: var(--ink); text-decoration: none; }
+.t .repo-cell a:hover { color: var(--accent); text-decoration: underline; }
+.t .mark { font: 500 11.5px var(--sans); margin-left: 6px; white-space: nowrap; }
+.t .mark.warn { color: var(--warn); }
+.t .mark.acc { color: var(--accent); }
+.t .mark.muted { color: var(--ink-3); }
+.empty { padding: 18px 16px; background: var(--surface); border: 1px dashed var(--line); border-radius: var(--r); color: var(--ink-3); font-size: 13px; }
+.inline-link { color: var(--accent); text-decoration: none; font-size: 12px; margin-right: 8px; }
+.inline-link:hover { text-decoration: underline; }
+
+/* Shared Tasks DAG & form */
+.dag-wrap { margin-bottom: 12px; overflow-x: auto; }
+.dag-wrap svg.dg { max-width: none; }
+.dag-node { cursor: pointer; }
+.dag-node:hover .box { stroke: var(--accent); stroke-width: 2; }
+tr.hl-task { background: var(--accent-soft); }
+.task-form { margin-bottom: 12px; }
+.tf-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
+.tf-grid label { display: grid; gap: 3px; font-size: 12px; color: var(--ink-2); font-weight: 600; }
+.tf-grid input, .tf-grid select { font: 12.5px var(--sans); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font-weight: 400; }
+.tf-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.tf-acts code, .fold-hint code { font: 11.5px var(--mono); padding: 0 4px; background: var(--sunk); border-radius: 3px; color: var(--ink); }
+.fold-hint { margin-top: 14px; font-size: 12.5px; color: var(--ink-3); }
+.fold-hint > summary { cursor: pointer; width: fit-content; }
+.fold-hint p { margin: 8px 0 0; }
+.repo-group { margin-bottom: 14px; }
+.repo-group:last-child { margin-bottom: 0; }
+
+/* Auth / Settings card */
+.auth-wrap { max-width: 580px; margin: 28px auto 0; }
 .auth-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 20px 22px; }
 .auth-card h2 { margin: 0 0 6px; font-size: 17px; }
 .auth-lead { margin: 0 0 16px; font-size: 13px; color: var(--ink-2); line-height: 1.6; }
 .field { display: grid; gap: 4px; margin-bottom: 12px; }
 .field label { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
-.field input[type="text"], .field input[type="password"] {
-  width: 100%; font: 13px var(--mono); padding: 8px 10px; border-radius: 6px;
-  border: 1px solid var(--line); background: var(--bg); color: var(--ink);
-}
+.field input[type="text"], .field input[type="password"] { width: 100%; font: 13px var(--mono); padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .field input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
 .field small { font-size: 11.5px; color: var(--ink-3); line-height: 1.5; }
 .field small code { font: 11.5px var(--mono); padding: 0 4px; background: var(--sunk); border-radius: 3px; color: var(--ink); }
@@ -40,101 +158,16 @@
 .auth-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .auth-err { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn); font-size: 12.5px; }
 .auth-prog { margin-left: auto; font-size: 12px; color: var(--accent); }
-.auth-note { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--ink-3); line-height: 1.65; }
-.auth-note code { font: 11.5px var(--mono); padding: 0 5px; background: var(--sunk); border-radius: 3px; color: var(--ink); }
+.auth-meta { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.auth-note { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--ink-3); line-height: 1.6; }
+.auth-note code { font: 11.5px var(--mono); padding: 0 4px; background: var(--sunk); border-radius: 3px; color: var(--ink); }
 
-/* 筛选条 */
-.toolbar { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-top: 12px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
-.pills { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
-.pill { font: 12px var(--sans); padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--ink-2); cursor: pointer; white-space: nowrap; }
-.pill:hover { border-color: var(--accent); color: var(--accent); }
-.pill.on { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 600; }
-.pill.warn.on { background: var(--warn); border-color: var(--warn); color: var(--surface); }
-.pill .cnt { font-family: var(--mono); font-size: 11px; opacity: .82; margin-left: 3px; }
-.search { margin-left: auto; min-width: 220px; flex: 0 1 280px; font: 12.5px var(--sans); padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
-.search:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-.who-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 600 12px var(--sans); }
-.who-chip button { border: 0; background: transparent; color: var(--accent); font: 700 13px var(--sans); padding: 0; cursor: pointer; line-height: 1; }
-.who-link { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; text-align: left; }
-.who-link:hover { color: var(--accent); text-decoration: underline; }
-.who-link.active { color: var(--accent); font-weight: 700; }
-
-/* KPI 带 */
-.metrics.kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); margin-top: 12px; gap: 8px; }
-.metrics.kpis .metric { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 12px; }
-.metrics.kpis .metric b { font-size: 18px; }
-.metrics.kpis .metric.hot b { color: var(--warn); }
-.metrics.kpis .metric.acc b { color: var(--accent); }
-@media (max-width: 900px) { .metrics.kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 520px) { .metrics.kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .search { margin-left: 0; flex: 1 1 100%; } }
-
-/* 卡片与列表 */
-.card.hotspot { border-left: 3px solid var(--warn); }
-.card.hotspot h3, .card.person h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px; }
-.card h3 .r { margin-left: auto; font: 400 12px var(--sans); color: var(--ink-3); white-space: nowrap; }
-.card h3 a.title-link { color: var(--ink); text-decoration: none; font-weight: 700; }
-.card h3 a.title-link:hover { color: var(--accent); text-decoration: underline; }
-.part-tbl td { padding: 4px 6px; }
-.part-tbl td.who { white-space: nowrap; font-weight: 600; width: 1%; }
-.part-items { display: grid; gap: 3px; }
-.pitem { display: flex; align-items: baseline; gap: 6px; font-size: 12.5px; min-width: 0; }
-.pitem a { color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.pitem a:hover { color: var(--accent); text-decoration: underline; }
-.pitem .t-sub { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.pitem .age { margin-left: auto; color: var(--ink-3); font-size: 11.5px; white-space: nowrap; flex: none; }
-.person-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin: 4px 0 8px; font-size: 12px; color: var(--ink-3); }
-.task-list { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
-.task-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
-.task-row:first-child { border-top: 0; padding-top: 2px; }
-.task-main { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task-main a { color: var(--ink); text-decoration: none; }
-.task-main a:hover { color: var(--accent); text-decoration: underline; }
-.task-repo { font: 600 12px var(--mono); color: var(--ink-2); margin-right: 4px; }
-.task-age { color: var(--ink-3); font-size: 11.5px; white-space: nowrap; }
-.badge.sm { font-size: 11px; padding: 0 6px; line-height: 1.5; }
-.tag-mini { display: inline-block; padding: 0 6px; border-radius: 4px; background: var(--sunk); color: var(--ink-2); font: 11px/1.5 var(--mono); white-space: nowrap; }
-.tag-mini.ok { color: var(--c3); }
-.tag-mini.warn { color: var(--warn); }
-.tag-mini.acc { color: var(--accent); background: var(--accent-soft); }
-.prio { font: 700 11px/1.5 var(--mono); padding: 0 6px; border-radius: 4px; background: var(--sunk); color: var(--ink-2); white-space: nowrap; }
-.prio.p0 { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
-.prio.p1 { background: var(--accent-soft); color: var(--accent); }
-.t .title-cell { min-width: 220px; max-width: 460px; }
-.t .title-cell a { color: var(--ink); text-decoration: none; font-weight: 500; }
-.t .title-cell a:hover { color: var(--accent); text-decoration: underline; }
-.t .subline { display: block; font-size: 11.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 440px; }
-.t .add { color: var(--c3); }
-.t .del { color: var(--warn); }
-.t .nowrap { white-space: nowrap; }
-.t .repo-cell { white-space: nowrap; }
-.t .repo-cell a { font-family: var(--mono); font-size: 12.5px; font-weight: 600; color: var(--ink); text-decoration: none; }
-.t .repo-cell a:hover { color: var(--accent); text-decoration: underline; }
-.empty { padding: 12px 14px; background: var(--surface); border: 1px dashed var(--line); border-radius: var(--r); color: var(--ink-3); font-size: 13px; }
-.repo-group { margin-bottom: 12px; }
-.repo-group:last-child { margin-bottom: 0; }
-.repo-group h3 { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
-.repo-group h3 small { font-weight: 400; color: var(--ink-3); font-size: 12px; }
-.subbar { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 8px; }
-.proj-links { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.hint-card { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; color: var(--ink-2); }
-.toast { font-size: 12px; color: var(--c3); }
-.toast.err { color: var(--warn); }
-.ci-ok { color: var(--c3); font-weight: 600; }
-.ci-fail { color: var(--warn); font-weight: 600; }
-.sm-btn { font-size: 11px; padding: 2px 7px; }
-.dag-wrap { margin-bottom: 10px; overflow-x: auto; }
-.dag-wrap svg.dg { max-width: none; }
-.dag-node { cursor: pointer; }
-.dag-node:hover .box { stroke: var(--accent); stroke-width: 2; }
-tr.hl-task { background: var(--accent-soft); }
-.task-form { margin-bottom: 10px; }
-.tf-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 10px; }
-.tf-grid label { display: grid; gap: 3px; font-size: 12px; color: var(--ink-2); font-weight: 600; }
-.tf-grid input, .tf-grid select { font: 12.5px var(--sans); padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font-weight: 400; }
-.tf-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
-.hint-card code, .tf-acts code { font: 11.5px var(--mono); padding: 0 4px; background: var(--sunk); border-radius: 3px; color: var(--ink); }
-@media (max-width: 760px) { .tf-grid { grid-template-columns: minmax(0, 1fr); } }
-[hidden] { display: none !important; }
+@media (max-width: 760px) {
+  .tab-tools { margin-left: 0; width: 100%; }
+  .search { flex: 1 1 auto; width: auto; }
+  .ws-row { grid-template-columns: minmax(64px, 82px) minmax(0, 1fr) auto; }
+  .tf-grid { grid-template-columns: minmax(0, 1fr); }
+}
 </style>
 </head>
 <body>
@@ -145,30 +178,29 @@ tr.hl-task { background: var(--accent-soft); }
     <span class="sub" id="sub">纯前端直连 GitHub API · 公开页面零私有数据</span>
     <div class="top-acts">
       <span class="toast" id="toast" hidden></span>
-      <span class="tag-mini" id="rate-pill" hidden></span>
-      <span class="tag-mini" id="auto-pill" hidden></span>
-      <button type="button" class="btn" id="refresh-btn" hidden>↻ 刷新数据</button>
-      <button type="button" class="btn" id="settings-btn" hidden>⚙ 设置</button>
-      <button type="button" class="btn danger" id="logout-btn" hidden>退出</button>
+      <button type="button" class="btn" id="refresh-btn" hidden>↻ 刷新</button>
       <button type="button" class="btn" id="theme-btn">深色</button>
-      <span class="dl" id="at"></span>
+      <button type="button" class="btn" id="settings-btn" hidden>⚙ 设置</button>
     </div>
   </div>
-  <nav class="jump" id="jump-nav" aria-label="章节跳转" hidden>
-    <a href="#hotspots">交汇热点</a>
-    <a href="#tasks" id="jump-tasks">跨仓任务</a>
-    <a href="#projects" id="jump-projects">项目排期</a>
-    <a href="#people">按人视图</a>
-    <a href="#queue">PR 与列车</a>
-    <a href="#issues">开放 Issue</a>
-    <a href="#repos">仓库全景</a>
-  </nav>
+  <div class="tab-bar" id="tab-bar" hidden>
+    <nav class="tabs" role="tablist" aria-label="看板视图">
+      <button type="button" class="tab on" role="tab" data-tab="people">谁在推进<span class="cnt" id="cnt-people"></span></button>
+      <button type="button" class="tab" role="tab" data-tab="tasks">跨仓任务<span class="cnt" id="cnt-tasks"></span></button>
+      <button type="button" class="tab" role="tab" data-tab="queue">PR &amp; Issue<span class="cnt" id="cnt-queue"></span></button>
+      <button type="button" class="tab" role="tab" data-tab="repos">仓库总览<span class="cnt" id="cnt-repos"></span></button>
+    </nav>
+    <div class="tab-tools">
+      <span id="who-wrap" hidden></span>
+      <input class="search" id="search" type="search" placeholder="搜索人、仓或标题…" autocomplete="off">
+    </div>
+  </div>
 </header>
 
 <section class="auth-wrap" id="auth-sec">
   <div class="auth-card">
     <h2>连接 GitHub 组织（仅内部成员可见）</h2>
-    <p class="auth-lead">本页面是<strong>零私有数据的静态空壳</strong>。你的只读 Token 仅保存在当前浏览器本地，由浏览器直连 <code>https://api.github.com/graphql</code> 实时拉取数据，不经过任何中转服务器。</p>
+    <p class="auth-lead">本页面是<strong>零私有数据的静态空壳</strong>。你的 Token 仅保存在当前浏览器本地，由浏览器直连 <code>https://api.github.com/graphql</code> 实时拉取数据，不经过任何中转服务器。</p>
     <div class="auth-err" id="auth-err" hidden></div>
     <form id="auth-form" autocomplete="off">
       <div class="field">
@@ -181,74 +213,51 @@ tr.hl-task { background: var(--accent-soft); }
         <small>格式 <code>仓库名:分支:路径</code>。留空或无权读取时自动退回通用分组模式。</small>
       </div>
       <div class="field">
-        <label for="in-token">只读 GitHub Personal Access Token</label>
+        <label for="in-token">GitHub Personal Access Token</label>
         <input id="in-token" type="password" placeholder="ghp_... 或 github_pat_..." required>
         <small>
           <a href="https://github.com/settings/tokens/new?scopes=repo,read:org,read:project&amp;description=GitHub-Org-Board-ReadOnly" target="_blank" rel="noopener noreferrer">一键创建 Classic PAT（勾选 repo / read:org / read:project）</a>
-          · 只读权限即可浏览；若对私有配置仓有写权限，还可在网页端直接新建/认领/完成跨仓任务。本地已登录 gh CLI 也可复制 <code>gh auth token</code> 临时使用。
+          · 只读权限即可浏览；若对私有配置仓有写权限，也可在「跨仓任务」页新建/认领/完成任务。本地已登录 gh CLI 可复制 <code>gh auth token</code>。
         </small>
       </div>
       <div class="checks">
-        <label><input type="checkbox" id="in-session"> 仅本次会话保存（关闭标签页自动清除）</label>
+        <label><input type="checkbox" id="in-session"> 仅本次会话保存（关闭标签页清除）</label>
         <label><input type="checkbox" id="in-autorefresh" checked> 自动每 5 分钟刷新</label>
       </div>
       <div class="auth-acts">
         <button type="submit" class="btn primary" id="auth-submit">连接并加载看板</button>
         <button type="button" class="btn" id="back-to-board-btn" hidden>返回看板</button>
-        <button type="button" class="btn danger" id="auth-clear-btn">清除本地 Token</button>
+        <button type="button" class="btn danger" id="auth-clear-btn">退出并清除 Token</button>
         <span class="auth-prog" id="auth-progress" hidden></span>
       </div>
     </form>
+    <div class="auth-meta" id="settings-meta" hidden></div>
     <div class="auth-note">
-      <strong>安全说明：</strong>非组织成员即使访问本网址，也只能看到此登录框，无法读取任何仓库名、分支、PR 或 Issue。本工具占用 GitHub 免费 GraphQL API 限额（5,000 points/小时/人），<strong>不消耗 GitHub Actions CI 额度</strong>。
+      <strong>安全说明：</strong>非组织成员访问本网址只能看到此登录框，无法读取任何仓库名、分支、PR 或 Issue。仅占用 GitHub 免费 GraphQL API 限额（5,000 points/小时/人），<strong>不消耗 Actions CI 额度</strong>。
     </div>
   </div>
 </section>
 
 <main id="board-root" hidden>
-  <div class="toolbar" id="toolbar">
-    <div class="pills" id="track-pills"></div>
-    <span id="who-wrap" hidden></span>
-    <input class="search" id="search" type="search" placeholder="过滤仓库、人、PR、分支或 Issue…" autocomplete="off">
-  </div>
-
-  <div class="metrics kpis" id="kpis"></div>
-
-  <section class="sec" id="hotspots">
-    <h2>多人交汇热点 &amp; 撞车雷达 <small id="hotspots-sub"></small></h2>
-    <div id="hotspots-body"></div>
-  </section>
-
-  <section class="sec" id="tasks">
-    <h2>跨仓任务 DAG（Shared Tasks） <small id="tasks-sub"></small></h2>
-    <div class="subbar" id="task-filters" hidden></div>
-    <div id="tasks-body"></div>
-  </section>
-
-  <section class="sec" id="projects">
-    <h2>GitHub 项目排期（Org Projects） <small id="projects-sub"></small></h2>
-    <div class="subbar" id="project-filters" hidden></div>
-    <div id="projects-body"></div>
-  </section>
-
-  <section class="sec" id="people">
-    <h2>谁在推进什么（按人视图） <small id="people-sub"></small></h2>
+  <section class="panel" id="panel-people">
+    <div id="collision-strip" hidden></div>
     <div id="people-body"></div>
   </section>
 
-  <section class="sec" id="queue">
-    <h2>待合 PR 与合并列车队列 <small id="queue-sub"></small></h2>
-    <div id="queue-body"></div>
+  <section class="panel" id="panel-tasks" hidden>
+    <div class="subbar" id="task-filters"></div>
+    <div id="tasks-body"></div>
+    <div class="sec-gap" id="projects-wrap"></div>
   </section>
 
-  <section class="sec" id="issues">
-    <h2>开放 Issue 池 <small id="issues-sub"></small></h2>
-    <div class="subbar" id="issue-filters"></div>
-    <div id="issues-body"></div>
+  <section class="panel" id="panel-queue" hidden>
+    <div id="prs-body"></div>
+    <div class="sec-gap" id="trains-body"></div>
+    <div class="sec-gap" id="issues-wrap"></div>
   </section>
 
-  <section class="sec" id="repos">
-    <h2>全组织仓库全景 <small id="repos-sub"></small></h2>
+  <section class="panel" id="panel-repos" hidden>
+    <div class="subbar" id="track-pills"></div>
     <div id="repos-body"></div>
   </section>
 </main>
