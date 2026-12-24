@@ -31,15 +31,32 @@
       blocked_keywords: ["blocked", "阻塞", "卡住"],
       done_keywords: ["done", "completed", "已完成", "完成"],
     },
+    tasks: {
+      enabled: true,
+      dir: "tasks",
+      branch: "main",
+    },
   };
 
   const BOOT_CONFIG_QUERY = `
-query($org: String!, $repo: String!, $expr: String!) {
+query($org: String!, $repo: String!, $expr: String!, $tasksExpr: String!) {
   viewer { login }
   rateLimit { cost remaining limit resetAt }
   repository(owner: $org, name: $repo) {
     object(expression: $expr) {
       ... on Blob { text }
+    }
+    tasksTree: object(expression: $tasksExpr) {
+      ... on Tree {
+        entries {
+          name
+          oid
+          type
+          object {
+            ... on Blob { text }
+          }
+        }
+      }
     }
   }
 }
@@ -613,9 +630,298 @@ query($org: String!) {
     };
   }
 
+  // ---------- Shared Tasks DAG & GitHub Contents API Write ----------
+
+  const TASK_ID_RE = /^T-(\d{3,})$/;
+  const REF_PR_RE = /^(pr|issue):([^#:]+)#(\d+)$/i;
+  const REF_TRAIN_RE = /^train:([^:]+):(.+)$/i;
+
+  function utf8ToBase64(str) {
+    if (typeof Buffer !== "undefined") {
+      return Buffer.from(String(str), "utf8").toString("base64");
+    }
+    const bytes = new TextEncoder().encode(String(str));
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function parseTaskRefStr(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return null;
+    const m1 = REF_PR_RE.exec(s);
+    if (m1) return { kind: m1[1].toLowerCase(), repo: m1[2].trim(), number: Number(m1[3]) };
+    const m2 = REF_TRAIN_RE.exec(s);
+    if (m2) {
+      let br = m2[2].trim();
+      if (!br.startsWith("train/")) br = "train/" + br;
+      return { kind: "train", repo: m2[1].trim(), branch: br };
+    }
+    return null;
+  }
+
+  function detectTaskCycles(taskMap) {
+    const color = new Map();
+    const stack = [];
+    const inCycle = new Set();
+    function dfs(u) {
+      color.set(u, 1);
+      stack.push(u);
+      const t = taskMap.get(u);
+      for (const v of (t && t.blocked_by) || []) {
+        if (!taskMap.has(v)) continue;
+        const c = color.get(v) || 0;
+        if (c === 1) {
+          const idx = stack.indexOf(v);
+          for (let i = idx; i < stack.length; i += 1) inCycle.add(stack[i]);
+        } else if (c === 0) {
+          dfs(v);
+        }
+      }
+      stack.pop();
+      color.set(u, 2);
+    }
+    for (const tid of [...taskMap.keys()].sort()) {
+      if ((color.get(tid) || 0) === 0) dfs(tid);
+    }
+    return inCycle;
+  }
+
+  function nextTaskId(tasks) {
+    let mx = 0;
+    for (const t of tasks || []) {
+      const m = TASK_ID_RE.exec(String(t.id || ""));
+      if (m) mx = Math.max(mx, Number(m[1]));
+    }
+    return `T-${String(mx + 1).padStart(3, "0")}`;
+  }
+
+  function normalizeTaskBoard(rawEntries, cfg, prs, issues, trains, repos) {
+    const tcfg = Object.assign({}, DEFAULT_CONFIG.tasks, (cfg && cfg.tasks) || {});
+    if (tcfg.enabled === false) {
+      return {
+        status: "disabled",
+        counts: { total: 0, ready: 0, in_progress: 0, blocked: 0, completed: 0, cancelled: 0 },
+        has_cycles: false,
+        tasks: [],
+      };
+    }
+    const taskMap = new Map();
+    const shaMap = new Map();
+    for (const ent of rawEntries || []) {
+      if (!ent || typeof ent !== "object") continue;
+      if (ent.type && ent.type !== "blob") continue;
+      const name = String(ent.name || "");
+      if (!name.endsWith(".json")) continue;
+      const text = ent.object && typeof ent.object.text === "string" ? ent.object.text : "";
+      if (!text) continue;
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === "object" && parsed.id) {
+          const tid = String(parsed.id).trim();
+          taskMap.set(tid, parsed);
+          if (ent.oid) shaMap.set(tid, String(ent.oid));
+        }
+      } catch (_) {}
+    }
+
+    if (!taskMap.size) {
+      return {
+        status: "empty",
+        counts: { total: 0, ready: 0, in_progress: 0, blocked: 0, completed: 0, cancelled: 0 },
+        has_cycles: false,
+        tasks: [],
+      };
+    }
+
+    const cycles = detectTaskCycles(taskMap);
+    const blocksMap = new Map();
+    for (const tid of taskMap.keys()) blocksMap.set(tid, []);
+    for (const [tid, t] of taskMap.entries()) {
+      for (const b of t.blocked_by || []) {
+        if (blocksMap.has(b) && !blocksMap.get(b).includes(tid)) blocksMap.get(b).push(tid);
+      }
+    }
+
+    const prMap = new Map((prs || []).map((p) => [`${p.repo}\0${Number(p.number)}`, p]));
+    const issMap = new Map((issues || []).map((i) => [`${i.repo}\0${Number(i.number)}`, i]));
+    const trainMap = new Map();
+    for (const tr of trains || []) {
+      for (const e of tr.entries || []) {
+        trainMap.set(`${e.repo}\0${e.branch}`, e);
+        trainMap.set(`${e.repo}\0${tr.branch}`, e);
+      }
+    }
+    const repoUrlMap = new Map((repos || []).map((r) => [r.name, r.url]));
+    const idPat = /\b(T-\d{3,})\b/g;
+
+    const counts = { total: 0, ready: 0, in_progress: 0, blocked: 0, completed: 0, cancelled: 0 };
+    const outTasks = [];
+
+    for (const tid of [...taskMap.keys()].sort()) {
+      const t = taskMap.get(tid);
+      const blockers = (t.blocked_by || []).map(String);
+      const unmet = blockers.filter((b) => {
+        const bt = taskMap.get(b);
+        return !bt || (bt.status !== "completed" && bt.status !== "cancelled");
+      });
+      const st = String(t.status || "pending");
+      const eff = st === "pending" ? (unmet.length ? "blocked" : "ready") : st;
+      counts.total += 1;
+      if (Object.prototype.hasOwnProperty.call(counts, eff)) counts[eff] += 1;
+
+      const resolvedRefs = [];
+      const seenRefKeys = new Set();
+      for (const ref of t.refs || []) {
+        if (!ref || typeof ref !== "object") continue;
+        const kind = String(ref.kind || "").toLowerCase();
+        const repo = String(ref.repo || "");
+        const rurl = repoUrlMap.get(repo) || "";
+        if (kind === "pr" && ref.number !== undefined && ref.number !== null) {
+          const num = Number(ref.number);
+          const rk = `pr\0${repo}\0${num}`;
+          seenRefKeys.add(rk);
+          const live = prMap.get(`${repo}\0${num}`);
+          resolvedRefs.push({
+            kind: "pr",
+            repo,
+            number: num,
+            label: `${repo}#${num}`,
+            title: live ? live.title : "",
+            url: live ? live.url : rurl ? `${rurl}/pull/${num}` : "",
+            live_state: live ? (live.is_draft ? "draft" : "open") : "closed_or_merged",
+          });
+        } else if (kind === "issue" && ref.number !== undefined && ref.number !== null) {
+          const num = Number(ref.number);
+          const rk = `issue\0${repo}\0${num}`;
+          seenRefKeys.add(rk);
+          const live = issMap.get(`${repo}\0${num}`);
+          resolvedRefs.push({
+            kind: "issue",
+            repo,
+            number: num,
+            label: `${repo}#${num}`,
+            title: live ? live.title : "",
+            url: live ? live.url : rurl ? `${rurl}/issues/${num}` : "",
+            live_state: live ? "open" : "closed",
+          });
+        } else if (kind === "train" && ref.branch) {
+          const br = String(ref.branch);
+          const rk = `train\0${repo}\0${br}`;
+          seenRefKeys.add(rk);
+          const live = trainMap.get(`${repo}\0${br}`);
+          resolvedRefs.push({
+            kind: "train",
+            repo,
+            branch: br,
+            label: `${repo}:${br}`,
+            title: live ? live.headline || "" : "",
+            url: live ? live.url || "" : rurl ? `${rurl}/tree/${quoteRef(br)}` : "",
+            live_state: live ? "waiting" : "merged_or_gone",
+          });
+        }
+      }
+
+      for (const pr of prs || []) {
+        const hay = `${pr.title || ""} ${pr.head_ref || ""}`;
+        idPat.lastIndex = 0;
+        let m;
+        while ((m = idPat.exec(hay)) !== null) {
+          if (m[1] === tid) {
+            const rk = `pr\0${pr.repo}\0${Number(pr.number)}`;
+            if (!seenRefKeys.has(rk)) {
+              seenRefKeys.add(rk);
+              resolvedRefs.push({
+                kind: "pr",
+                repo: pr.repo,
+                number: Number(pr.number),
+                label: `${pr.repo}#${pr.number}`,
+                title: pr.title,
+                url: pr.url,
+                live_state: pr.is_draft ? "draft" : "open",
+                auto_linked: true,
+              });
+            }
+          }
+        }
+      }
+
+      const updatedAt = t.updated_at || t.created_at || null;
+      outTasks.push({
+        id: tid,
+        sha: shaMap.get(tid) || "",
+        subject: String(t.subject || "").trim(),
+        description: String(t.description || "").trim(),
+        status: st,
+        effective_status: eff,
+        owner: String(t.owner || "").trim(),
+        priority: String(t.priority || "").trim(),
+        repos: (t.repos || []).map(String),
+        blocked_by: blockers,
+        unmet_blockers: unmet,
+        blocks: (blocksMap.get(tid) || []).slice().sort(),
+        has_cycle: cycles.has(tid),
+        refs: resolvedRefs,
+        raw_refs: Array.isArray(t.refs) ? t.refs : [],
+        notes: String(t.notes || "").trim(),
+        created_by: String(t.created_by || "").trim(),
+        created_at: t.created_at || null,
+        updated_at: updatedAt,
+        updated_ts: parseTs(updatedAt) || 0,
+      });
+    }
+
+    const rank = { in_progress: 0, ready: 1, blocked: 2, completed: 3, cancelled: 4 };
+    outTasks.sort((a, b) => (rank[a.effective_status] ?? 9) - (rank[b.effective_status] ?? 9) || String(a.priority || "ZZZ").localeCompare(String(b.priority || "ZZZ")) || a.id.localeCompare(b.id));
+    return {
+      status: "ok",
+      counts,
+      has_cycles: cycles.size > 0,
+      tasks: outTasks,
+    };
+  }
+
+  async function writeTaskFile({ token, org, repo, branch, dir, task, sha, message, fetchImpl }) {
+    const fn = fetchImpl || global.fetch;
+    if (typeof fn !== "function") throw new Error("当前环境不支持 fetch()");
+    const cleanDir = String(dir || "tasks").replace(/^\/+|\/+$/g, "");
+    const path = `${cleanDir}/${task.id}.json`;
+    const url = `https://api.github.com/repos/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/contents/${path}`;
+    const body = {
+      message: message || `task(${task.id}): update ${task.subject}`,
+      content: utf8ToBase64(JSON.stringify(task, null, 2) + "\n"),
+      branch: branch || "main",
+    };
+    if (sha) body.sha = sha;
+    const resp = await fn(url, {
+      method: "PUT",
+      headers: {
+        Authorization: `bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    if (resp.status === 409 || resp.status === 422) {
+      const err = new Error("任务已被其他成员更新，请刷新后重试。");
+      err.code = "CONFLICT";
+      throw err;
+    }
+    if (resp.status === 403 || resp.status === 404) {
+      const err = new Error("当前 Token 没有写入私有配置仓的权限（需勾选 repo 并具备写权限）。");
+      err.code = "READ_ONLY";
+      throw err;
+    }
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      throw new Error(`写入任务失败（HTTP ${resp.status}）：${txt.slice(0, 180)}`);
+    }
+    return resp.json();
+  }
+
   // ---------- Aggregation Engine ----------
 
-  function buildBoard(rawRepos, cfg, sourceUsed, nowTs, projectBoard) {
+  function buildBoard(rawRepos, cfg, sourceUsed, nowTs, projectBoard, rawTaskEntries) {
     const pb = projectBoard || emptyProjectBoard("disabled", "未启用 GitHub Project 联动");
     const org = cfg.org || "curryGPU";
     const windowHours = Number(cfg.window_hours || 168);
@@ -1264,6 +1570,55 @@ query($org: String!) {
       tracksOut.push({ id: "other", name: trackNames.get("other"), count: trackCounts.get("other") });
     }
 
+    // Shared Tasks DAG + cross-enrichment onto PRs, Issues, and People
+    const taskBoard = normalizeTaskBoard(rawTaskEntries, cfg, allPrs, allIssues, trains, reposOut);
+    const prByKey = new Map(allPrs.map((p) => [`${p.repo}\0${Number(p.number)}`, p]));
+    const issByKey = new Map(allIssues.map((i) => [`${i.repo}\0${Number(i.number)}`, i]));
+    const personByLogin = new Map(people.map((p) => [p.login, p]));
+    for (const t of taskBoard.tasks || []) {
+      for (const ref of t.refs || []) {
+        if (ref.kind === "pr") {
+          const pObj = prByKey.get(`${ref.repo}\0${Number(ref.number)}`);
+          if (pObj) {
+            if (!pObj.task_ids) pObj.task_ids = [];
+            if (!pObj.task_ids.includes(t.id)) pObj.task_ids.push(t.id);
+          }
+        } else if (ref.kind === "issue") {
+          const iObj = issByKey.get(`${ref.repo}\0${Number(ref.number)}`);
+          if (iObj) {
+            if (!iObj.task_ids) iObj.task_ids = [];
+            if (!iObj.task_ids.includes(t.id)) iObj.task_ids.push(t.id);
+          }
+        }
+      }
+      if (t.owner && t.effective_status === "in_progress") {
+        let pEntry = personByLogin.get(t.owner);
+        if (!pEntry) {
+          pEntry = {
+            login: t.owner,
+            last_active_at: t.updated_at,
+            last_active_ts: t.updated_ts || 0,
+            tracks: [],
+            repos: t.repos.slice(),
+            commits_7d: 0,
+            counts: { prs: 0, trains: 0, branches: 0, assigned_issues: 0, main_repos: 0, tasks: 0 },
+            prs: [],
+            trains: [],
+            branches: [],
+            assigned_issues: [],
+            recent_main: [],
+            tasks: [],
+          };
+          people.push(pEntry);
+          personByLogin.set(t.owner, pEntry);
+        }
+        if (!pEntry.tasks) pEntry.tasks = [];
+        pEntry.tasks.push(t);
+        pEntry.counts.tasks = pEntry.tasks.length;
+      }
+    }
+    people.sort((a, b) => (b.last_active_ts || 0) - (a.last_active_ts || 0));
+
     return {
       schema_version: 1,
       org,
@@ -1294,7 +1649,13 @@ query($org: String!) {
         project_item_count: (pb.items || []).length,
         project_blocked_count: Number(pb.blocked_count || 0),
         project_draft_count: Number(pb.draft_count || 0),
+        task_status: taskBoard.status,
+        task_total: taskBoard.counts.total,
+        task_ready: taskBoard.counts.ready,
+        task_in_progress: taskBoard.counts.in_progress,
+        task_blocked: taskBoard.counts.blocked,
       },
+      task_board: taskBoard,
       project_board: pb,
       hotspots,
       people,
@@ -1328,13 +1689,16 @@ query($org: String!) {
     let configLoaded = false;
     let lastRateLimit = null;
 
-    // Step 1: Validate token + read optional private config JSON
-    progress("验证身份并读取私有配置…");
+    // Step 1: Validate token + read optional private config JSON + tasks tree
+    let rawTaskEntries = [];
+    const branchPart = cfgExpr.includes(":") ? cfgExpr.slice(0, cfgExpr.indexOf(":")) : "main";
+    const tasksExpr = `${branchPart || "main"}:tasks`;
+    progress("验证身份并读取私有配置与任务…");
     if (cfgRepo) {
       const boot = await graphqlFetch(
         cleanToken,
         BOOT_CONFIG_QUERY,
-        { org: targetOrg, repo: cfgRepo, expr: cfgExpr },
+        { org: targetOrg, repo: cfgRepo, expr: cfgExpr, tasksExpr },
         fetchImpl
       );
       lastRateLimit = boot.rateLimit || lastRateLimit;
@@ -1358,6 +1722,10 @@ query($org: String!) {
         } catch (_) {
           configLoaded = false;
         }
+      }
+      const tTree = bootData.repository && bootData.repository.tasksTree;
+      if (tTree && Array.isArray(tTree.entries)) {
+        rawTaskEntries = tTree.entries;
       }
     } else {
       const who = await graphqlFetch(cleanToken, "query { viewer { login } rateLimit { cost remaining limit resetAt } }", {}, fetchImpl);
@@ -1437,10 +1805,13 @@ query($org: String!) {
       }
     }
 
-    const board = buildBoard(rawRepos, cfg, "browser-graphql", nowTs, projectBoard);
+    const board = buildBoard(rawRepos, cfg, "browser-graphql", nowTs, projectBoard, rawTaskEntries);
     board.viewer_login = viewerLogin;
     board.config_loaded = configLoaded;
     board.config_source = configLoaded ? `${targetOrg}/${cfgRepo}:${cfgExpr}` : "";
+    board.config_repo = cfgRepo;
+    board.config_branch = branchPart || "main";
+    board.tasks_dir = (cfg.tasks && cfg.tasks.dir) || "tasks";
     board.rate_limit = lastRateLimit;
     return board;
   }
@@ -1452,6 +1823,10 @@ query($org: String!) {
     REPOS_GRAPHQL_QUERY,
     PROJECTS_GRAPHQL_QUERY,
     parseConfigSpec,
+    parseTaskRefStr,
+    utf8ToBase64,
+    writeTaskFile,
+    normalizeTaskBoard,
     graphqlFetch,
     normalizeProjectBoard,
     buildBoard,
@@ -1556,6 +1931,10 @@ query($org: String!) {
     track: "",
     person: "",
     query: "",
+    taskFilter: "active",
+    showTaskForm: false,
+    taskBusy: "",
+    highlightTaskId: "",
     projectStatus: "__active__",
     issueMode: "unassigned",
     issueRepo: "",
@@ -1690,6 +2069,7 @@ query($org: String!) {
       train: ["warn", "列车"],
       branch: ["muted", "分支"],
       issue: ["ok", "Issue"],
+      task: ["ok", "任务"],
       main: ["muted", "main"],
       release: ["acc", "发版"],
     };
@@ -1723,6 +2103,314 @@ query($org: String!) {
     }
     if (item.project_priority) bits.push(prioHtml(item.project_priority));
     return " " + bits.join(" ");
+  }
+
+  function taskIdsHtml(item) {
+    if (!item || !item.task_ids || !item.task_ids.length) return "";
+    return " " + item.task_ids.map((id) => `<span class="tag-mini ok">${esc(id)}</span>`).join(" ");
+  }
+
+  function buildDagSvg(tasks) {
+    const hasEdge = tasks.some((t) => (t.blocked_by || []).some((b) => tasks.some((x) => x.id === b)));
+    if (!hasEdge) return "";
+    const byId = new Map(tasks.map((t) => [t.id, t]));
+    const depth = new Map();
+    const getDepth = (id, seen) => {
+      if (depth.has(id)) return depth.get(id);
+      if (seen.has(id)) return 0;
+      seen.add(id);
+      const t = byId.get(id);
+      const deps = ((t && t.blocked_by) || []).filter((b) => byId.has(b));
+      const d = deps.length ? 1 + Math.max(...deps.map((b) => getDepth(b, seen))) : 0;
+      depth.set(id, d);
+      return d;
+    };
+    tasks.forEach((t) => getDepth(t.id, new Set()));
+    const layers = [];
+    tasks.forEach((t) => {
+      const l = depth.get(t.id) || 0;
+      if (!layers[l]) layers[l] = [];
+      layers[l].push(t);
+    });
+    const nodeW = 196, nodeH = 48, gapX = 56, gapY = 18, pad = 16;
+    const maxRows = Math.max(1, ...layers.map((l) => (l || []).length));
+    const width = pad * 2 + layers.length * nodeW + Math.max(0, layers.length - 1) * gapX;
+    const height = pad * 2 + maxRows * nodeH + Math.max(0, maxRows - 1) * gapY;
+    const pos = new Map();
+    layers.forEach((layer, li) => {
+      const arr = layer || [];
+      const colH = arr.length * nodeH + Math.max(0, arr.length - 1) * gapY;
+      const startY = pad + (height - pad * 2 - colH) / 2;
+      arr.forEach((t, ri) => pos.set(t.id, { x: pad + li * (nodeW + gapX), y: startY + ri * (nodeH + gapY) }));
+    });
+    const edges = [];
+    tasks.forEach((t) => {
+      const dst = pos.get(t.id);
+      (t.blocked_by || []).forEach((bid) => {
+        const src = pos.get(bid);
+        if (!src || !dst) return;
+        const bt = byId.get(bid);
+        const done = bt && (bt.effective_status === "completed" || bt.effective_status === "cancelled");
+        const x1 = src.x + nodeW, y1 = src.y + nodeH / 2, x2 = dst.x, y2 = dst.y + nodeH / 2;
+        const mx = (x1 + x2) / 2;
+        edges.push(`<path class="w${done ? " ref" : ""}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" marker-end="url(#dag-arr)"/>`);
+      });
+    });
+    const statusLabel = { ready: "可认领", in_progress: "推进中", blocked: "被阻塞", completed: "已完成", cancelled: "已取消" };
+    const nodes = tasks.map((t) => {
+      const p = pos.get(t.id);
+      const cls = t.effective_status === "completed" ? "box ref" : t.effective_status === "in_progress" ? "box hl" : t.effective_status === "blocked" ? "box off" : "box";
+      const title = t.subject.length > 15 ? t.subject.slice(0, 14) + "…" : t.subject;
+      return `<g class="dag-node" data-dag-id="${esc(t.id)}" transform="translate(${p.x},${p.y})"><rect class="${cls}" width="${nodeW}" height="${nodeH}" rx="6"/><text class="t" x="10" y="19" style="font-size:12px">${esc(t.id)} · ${esc(statusLabel[t.effective_status] || t.effective_status)}</text><text class="s" x="10" y="37">${esc(title)}</text></g>`;
+    });
+    return `<div class="card dag-wrap"><svg class="dg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><defs><marker id="dag-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="var(--accent)"/></marker></defs>${edges.join("")}${nodes.join("")}</svg></div>`;
+  }
+
+  async function mutateTask(taskId, action) {
+    const d = state.data;
+    if (!d || !d.config_repo || !state.settings.token) {
+      showToast("未配置私有任务仓，无法写入", true);
+      return;
+    }
+    const tb = d.task_board || { tasks: [] };
+    const existing = (tb.tasks || []).find((x) => x.id === taskId);
+    if (!existing) return;
+    const now = isoUtc(Date.now() / 1000);
+    const me = d.viewer_login || "unknown";
+    const taskJson = {
+      id: existing.id,
+      subject: existing.subject,
+      description: existing.description || "",
+      status: existing.status,
+      owner: existing.owner || "",
+      priority: existing.priority || "",
+      repos: existing.repos || [],
+      blocked_by: existing.blocked_by || [],
+      refs: existing.raw_refs || [],
+      notes: existing.notes || "",
+      created_by: existing.created_by || me,
+      created_at: existing.created_at || now,
+      updated_at: now,
+    };
+    let msg = `task(${taskId}): update ${existing.subject}`;
+    if (action === "claim") {
+      taskJson.status = "in_progress";
+      taskJson.owner = me;
+      msg = `task(${taskId}): claim @${me}`;
+    } else if (action === "release") {
+      taskJson.status = "pending";
+      taskJson.owner = "";
+      msg = `task(${taskId}): release`;
+    } else if (action === "done") {
+      taskJson.status = "completed";
+      msg = `task(${taskId}): done ${existing.subject}`;
+    }
+
+    state.taskBusy = taskId;
+    renderTasks(d);
+    bindDynamicEvents();
+    try {
+      await writeTaskFile({
+        token: state.settings.token,
+        org: d.org,
+        repo: d.config_repo,
+        branch: d.config_branch || "main",
+        dir: d.tasks_dir || "tasks",
+        task: taskJson,
+        sha: existing.sha || "",
+        message: msg,
+      });
+      showToast(`已提交 ${taskId}（${action}）`, false);
+      await refreshBoard(false);
+    } catch (e) {
+      showToast(String(e.message || e), true);
+    } finally {
+      state.taskBusy = "";
+      if (state.data) {
+        renderTasks(state.data);
+        bindDynamicEvents();
+      }
+    }
+  }
+
+  async function submitNewTask(ev) {
+    ev.preventDefault();
+    const d = state.data;
+    if (!d || !d.config_repo) {
+      showToast("需先配置私有配置仓才能新建任务", true);
+      return;
+    }
+    const subject = $("tf-subject").value.trim();
+    if (!subject) {
+      showToast("请填写任务标题", true);
+      return;
+    }
+    const repos = $("tf-repos").value.split(",").map((s) => s.trim()).filter(Boolean);
+    const priority = $("tf-priority").value.trim();
+    const blockedBy = $("tf-blockers").value.split(",").map((s) => s.trim()).filter(Boolean);
+    const rawRefs = $("tf-refs").value.split(",").map((s) => s.trim()).filter(Boolean);
+    const refs = [];
+    for (const r of rawRefs) {
+      const parsed = parseTaskRefStr(r);
+      if (!parsed) {
+        showToast(`无法解析关联项 "${r}"（格式：pr:repo#12 或 issue:repo#5）`, true);
+        return;
+      }
+      refs.push(parsed);
+    }
+    const description = $("tf-desc").value.trim();
+    const allTasks = (d.task_board && d.task_board.tasks) || [];
+    const tid = nextTaskId(allTasks);
+    const now = isoUtc(Date.now() / 1000);
+    const me = d.viewer_login || "unknown";
+    const taskJson = {
+      id: tid,
+      subject,
+      description,
+      status: "pending",
+      owner: "",
+      priority,
+      repos,
+      blocked_by: blockedBy,
+      refs,
+      notes: "",
+      created_by: me,
+      created_at: now,
+      updated_at: now,
+    };
+    const btn = $("tf-submit");
+    btn.disabled = true;
+    btn.textContent = "提交中…";
+    try {
+      await writeTaskFile({
+        token: state.settings.token,
+        org: d.org,
+        repo: d.config_repo,
+        branch: d.config_branch || "main",
+        dir: d.tasks_dir || "tasks",
+        task: taskJson,
+        sha: "",
+        message: `task(${tid}): create ${subject}`,
+      });
+      state.showTaskForm = false;
+      showToast(`已创建 ${tid}`, false);
+      await refreshBoard(false);
+    } catch (e) {
+      showToast(String(e.message || e), true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "创建任务";
+    }
+  }
+
+  function renderTasks(d) {
+    const tb = d.task_board;
+    const sec = $("tasks");
+    const jump = $("jump-tasks");
+    if (!tb || tb.status === "disabled") {
+      sec.hidden = true;
+      jump.hidden = true;
+      return;
+    }
+    sec.hidden = false;
+    jump.hidden = false;
+
+    const canWrite = Boolean(d.config_repo);
+    const filtersEl = $("task-filters");
+    const bodyEl = $("tasks-body");
+    const subEl = $("tasks-sub");
+    const c = tb.counts || {};
+    const activeCount = (c.ready || 0) + (c.in_progress || 0) + (c.blocked || 0);
+    const formHtml = state.showTaskForm
+      ? `<form class="card task-form" id="task-create-form">
+          <div class="tf-grid">
+            <label>任务标题 *<input id="tf-subject" type="text" placeholder="简明描述跨仓目标" required></label>
+            <label>涉及仓库（逗号分隔）<input id="tf-repos" type="text" placeholder="repo-a,repo-b"></label>
+            <label>优先级<select id="tf-priority"><option value="">无</option><option value="P0">P0</option><option value="P1">P1</option><option value="P2">P2</option></select></label>
+            <label>前置依赖（逗号分隔）<input id="tf-blockers" type="text" placeholder="T-001"></label>
+            <label>关联 PR / Issue<input id="tf-refs" type="text" placeholder="pr:repo#12,issue:repo#5"></label>
+            <label>补充说明<input id="tf-desc" type="text" placeholder="验收标准或风险（可选）"></label>
+          </div>
+          <div class="tf-acts">
+            <button type="submit" class="btn primary" id="tf-submit">创建任务</button>
+            <button type="button" class="btn" id="tf-cancel">取消</button>
+            <span class="dim" style="font-size:11.5px">将通过 GitHub API 提交为私有配置仓 <code>${esc(d.tasks_dir || "tasks")}/T-NNN.json</code></span>
+          </div>
+        </form>`
+      : "";
+
+    if (tb.status === "empty") {
+      filtersEl.hidden = !canWrite;
+      filtersEl.innerHTML = canWrite
+        ? `<div class="pills"></div><button type="button" class="btn primary" id="toggle-task-form">${state.showTaskForm ? "收起表单" : "+ 新建第一条跨仓任务"}</button>`
+        : "";
+      subEl.textContent = "暂无跨仓任务";
+      bodyEl.innerHTML = formHtml + `<div class="card hint-card"><span class="badge sm muted">空</span><span>参考 Claude Code Shared Tasks：每条任务对应私有仓 <code>${esc(d.tasks_dir || "tasks")}/T-NNN.json</code>，支持 <code>owner</code> 认领锁与 <code>blocked_by</code> 依赖解锁。</span></div>`;
+      return;
+    }
+
+    subEl.textContent = `${activeCount} 项进行/待办（可认领 ${c.ready || 0} · 推进中 ${c.in_progress || 0} · 被阻塞 ${c.blocked || 0}）${tb.has_cycles ? " · ⚠ 存在循环依赖" : ""}`;
+    filtersEl.hidden = false;
+    filtersEl.innerHTML = `<div class="pills">${[
+      ["active", "未完成", activeCount, ""],
+      ["ready", "可认领", c.ready || 0, ""],
+      ["in_progress", "推进中", c.in_progress || 0, ""],
+      ["blocked", "被阻塞", c.blocked || 0, "warn"],
+    ].map(([k, lbl, cnt, cls]) => `<button type="button" class="pill ${cls}${state.taskFilter === k ? " on" : ""}" data-task-filter="${k}">${lbl}<span class="cnt">${cnt}</span></button>`).join("")}</div>` +
+      (canWrite ? `<button type="button" class="btn" id="toggle-task-form">${state.showTaskForm ? "收起表单" : "+ 新建任务"}</button>` : "");
+
+    const allTasks = tb.tasks || [];
+    const repoTrack = new Map((d.repos || []).map((r) => [r.name, r.track]));
+    const matches = (t) => {
+      if (state.person && !matchPerson(t.owner)) return false;
+      if (state.track && (t.repos || []).length && !(t.repos || []).some((rn) => repoTrack.get(rn) === state.track)) return false;
+      return matchQuery(`${t.id} ${t.subject} ${t.description} ${t.owner} ${(t.repos || []).join(" ")} ${(t.refs || []).map((r) => r.label).join(" ")}`);
+    };
+    const filtered = allTasks.filter((t) => {
+      if (!matches(t)) return false;
+      if (state.taskFilter === "active") return t.effective_status !== "completed" && t.effective_status !== "cancelled";
+      return t.effective_status === state.taskFilter;
+    });
+    const doneMatches = state.taskFilter === "active" ? allTasks.filter((t) => (t.effective_status === "completed" || t.effective_status === "cancelled") && matches(t)) : [];
+    const statusBadge = {
+      ready: '<span class="badge sm ok">可认领</span>',
+      in_progress: '<span class="badge sm acc">推进中</span>',
+      blocked: '<span class="badge sm warn">被阻塞</span>',
+      completed: '<span class="badge sm muted">已完成</span>',
+      cancelled: '<span class="badge sm muted">已取消</span>',
+    };
+    const renderRow = (t) => {
+      const refHtml = (t.refs || []).map((r) => extLink(r.url, esc(r.label), "tag-mini" + (r.live_state === "open" ? " acc" : ""), r.title)).join(" ");
+      const depBits = [
+        (t.unmet_blockers || []).length ? `<span class="tag-mini warn">等 ${esc(t.unmet_blockers.join(","))}</span>` : "",
+        (t.blocks || []).length ? `<span class="tag-mini">解锁 ${esc(t.blocks.join(","))}</span>` : "",
+      ].filter(Boolean).join(" ");
+      let actHtml = '<span class="dim">-</span>';
+      if (canWrite) {
+        const dis = state.taskBusy === t.id ? " disabled" : "";
+        if (t.effective_status === "ready") {
+          actHtml = `<button type="button" class="btn sm-btn"${dis} data-task-act="claim" data-task-id="${esc(t.id)}">认领</button>`;
+        } else if (t.effective_status === "in_progress") {
+          actHtml = `<button type="button" class="btn sm-btn primary"${dis} data-task-act="done" data-task-id="${esc(t.id)}">完成</button> <button type="button" class="btn sm-btn"${dis} data-task-act="release" data-task-id="${esc(t.id)}">释放</button>`;
+        }
+      }
+      return `<tr data-task-row="${esc(t.id)}"${state.highlightTaskId === t.id ? ' class="hl-task"' : ""}>
+        <td class="mono nowrap">${esc(t.id)}</td>
+        <td class="nowrap">${statusBadge[t.effective_status] || esc(t.effective_status)}</td>
+        <td class="nowrap">${t.priority ? prioHtml(t.priority) : '<span class="dim">-</span>'}</td>
+        <td class="title-cell"><b>${esc(t.subject)}</b>${refHtml ? `<div style="margin-top:2px;display:flex;flex-wrap:wrap;gap:3px">${refHtml}</div>` : ""}</td>
+        <td class="mono nowrap">${(t.repos || []).map(esc).join(", ") || '<span class="dim">-</span>'}</td>
+        <td class="nowrap">${t.owner ? whoBtn(t.owner) : '<span class="dim">未认领</span>'}</td>
+        <td class="nowrap">${depBits || '<span class="dim">-</span>'}</td>
+        <td class="nowrap">${actHtml}</td>
+        <td class="n dim">${ago(t.updated_at)}</td>
+      </tr>`;
+    };
+    const dagSvg = buildDagSvg(allTasks.filter(matches));
+    const head = '<thead><tr><th>ID</th><th>状态</th><th>优先级</th><th>任务 &amp; 关联</th><th>仓库</th><th>负责人</th><th>依赖 / 解锁</th><th>操作</th><th class="n">更新</th></tr></thead>';
+    const tbl = filtered.length ? `<div class="card scroll"><table class="t">${head}<tbody>${filtered.map(renderRow).join("")}</tbody></table></div>` : '<div class="empty">当前筛选条件下没有匹配任务。</div>';
+    const doneFold = doneMatches.length ? `<details class="fold" data-k="tasks-done" style="margin-top:8px"><summary>已完成 / 已取消（${doneMatches.length} 项）</summary><div class="card scroll" style="margin-top:6px"><table class="t">${head}<tbody>${doneMatches.map(renderRow).join("")}</tbody></table></div></details>` : "";
+    bodyEl.innerHTML = formHtml + dagSvg + tbl + doneFold;
   }
 
   function renderToolbar(d) {
@@ -1920,6 +2608,9 @@ query($org: String!) {
 
     const cards = list.map((p) => {
       const items = [];
+      (p.tasks || []).forEach((t) => {
+        items.push({ kind: "task", repo: (t.repos || []).join(", ") || "跨仓", label: `${t.id} ${t.subject}`, url: "", extra: t.priority ? prioHtml(t.priority) : "", at: t.updated_at, ts: t.updated_ts || 0 });
+      });
       (p.prs || []).forEach((pr) => {
         if (state.track && pr.track !== state.track) return;
         const sizeTag = pr.additions || pr.deletions ? `<span class="tag-mini"><span class="add">+${pr.additions}</span>/<span class="del">-${pr.deletions}</span></span>` : "";
@@ -1971,7 +2662,7 @@ query($org: String!) {
         <table class="t"><thead><tr><th>仓库</th><th>PR</th><th>作者</th><th>分支</th><th class="n">改动</th><th>状态</th><th class="n">更新</th></tr></thead><tbody>
         ${prs.map((pr) => `<tr>
           <td class="repo-cell">${extLink(pr.repo_url, esc(pr.repo))}</td>
-          <td class="title-cell">${extLink(pr.url, `#${pr.number} ${esc(pr.title)}`)} ${pr.is_draft ? '<span class="badge sm muted">草稿</span>' : ""}${projTagsHtml(pr)}</td>
+          <td class="title-cell">${extLink(pr.url, `#${pr.number} ${esc(pr.title)}`)} ${pr.is_draft ? '<span class="badge sm muted">草稿</span>' : ""}${projTagsHtml(pr)}${taskIdsHtml(pr)}</td>
           <td class="nowrap">${whoBtn(pr.author)}</td>
           <td class="mono nowrap">${esc(pr.head_ref)}</td>
           <td class="n"><span class="add">+${pr.additions}</span>/<span class="del">-${pr.deletions}</span></td>
@@ -2029,7 +2720,7 @@ query($org: String!) {
       <table class="t"><thead><tr><th>仓库</th><th>Issue</th><th>认领人</th><th>提出人</th><th class="n">更新</th></tr></thead><tbody>
       ${shown.map((iss) => `<tr>
         <td class="repo-cell">${extLink(iss.repo_url, esc(iss.repo))}</td>
-        <td class="title-cell">${extLink(iss.url, `#${iss.number} ${esc(iss.title)}`)}${projTagsHtml(iss)}${iss.labels.length ? `<span class="subline">${iss.labels.map((l) => `<span class="tag-mini">${esc(l)}</span>`).join(" ")}</span>` : ""}</td>
+        <td class="title-cell">${extLink(iss.url, `#${iss.number} ${esc(iss.title)}`)}${projTagsHtml(iss)}${taskIdsHtml(iss)}${iss.labels.length ? `<span class="subline">${iss.labels.map((l) => `<span class="tag-mini">${esc(l)}</span>`).join(" ")}</span>` : ""}</td>
         <td class="nowrap">${iss.assignees.length ? iss.assignees.map(whoBtn).join("、") : '<span class="badge sm warn">未认领</span>'}</td>
         <td class="nowrap">${whoBtn(iss.author)}</td>
         <td class="n dim">${ago(iss.updated_at)}</td>
@@ -2111,6 +2802,32 @@ query($org: String!) {
         render();
       };
     });
+    document.querySelectorAll("[data-task-filter]").forEach((btn) => {
+      btn.onclick = () => { state.taskFilter = btn.dataset.taskFilter; renderTasks(state.data); bindDynamicEvents(); };
+    });
+    document.querySelectorAll("[data-task-act]").forEach((btn) => {
+      btn.onclick = () => mutateTask(btn.dataset.taskId, btn.dataset.taskAct);
+    });
+    document.querySelectorAll("[data-dag-id]").forEach((node) => {
+      node.onclick = () => {
+        const tid = node.dataset.dagId;
+        state.highlightTaskId = state.highlightTaskId === tid ? "" : tid;
+        renderTasks(state.data);
+        bindDynamicEvents();
+        const row = document.querySelector(`[data-task-row="${CSS.escape(tid)}"]`);
+        if (row) row.scrollIntoView({ behavior: "smooth", block: "center" });
+      };
+    });
+    const tToggle = $("toggle-task-form");
+    if (tToggle) {
+      tToggle.onclick = () => { state.showTaskForm = !state.showTaskForm; renderTasks(state.data); bindDynamicEvents(); };
+    }
+    const tCancel = $("tf-cancel");
+    if (tCancel) {
+      tCancel.onclick = () => { state.showTaskForm = false; renderTasks(state.data); bindDynamicEvents(); };
+    }
+    const tForm = $("task-create-form");
+    if (tForm) tForm.addEventListener("submit", submitNewTask);
     document.querySelectorAll("[data-proj-status]").forEach((btn) => {
       btn.onclick = () => { state.projectStatus = btn.dataset.projStatus; renderProjects(state.data); bindDynamicEvents(); };
     });
@@ -2135,6 +2852,7 @@ query($org: String!) {
     renderToolbar(d);
     renderKpis(d);
     renderHotspots(d);
+    renderTasks(d);
     renderProjects(d);
     renderPeople(d);
     renderQueue(d);

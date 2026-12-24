@@ -12,7 +12,8 @@ This public repository contains **only an empty static UI shell** (`index.html`,
 - When an organization member opens the page, they paste their own read-only GitHub Personal Access Token (stored strictly in the browser's `localStorage` or `sessionStorage`).
 - The browser calls `https://api.github.com/graphql` directly (no proxy server, zero GitHub Actions CI usage).
 - Non-members see only the empty connection screen and cannot access any private data.
-- Optional grouping/hotspot configuration (`board.config.json`) is fetched directly from the organization's private config repository using the authenticated member's token.
+- Optional grouping/hotspot configuration (`board.config.json`) and Claude-Code-style shared task DAG files (`tasks/T-NNN.json`) are fetched directly from the organization's private config repository using the authenticated member's token.
+- Members with write access to the private config repo can also **create, claim, release, and complete** tasks right in the browser (using GitHub Contents API optimistic `sha` locking to prevent overwrites).
 
 ## Quick Start for Internal Members
 
