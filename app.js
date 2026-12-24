@@ -2082,7 +2082,7 @@ query($org: String!) {
 
   const VALID_TABS = new Set(["people", "tasks", "queue", "repos"]);
   function initialTabFromHash() {
-    const h = String(window.location.hash || "").replace(/^#/, "");
+    const h = location.hash.slice(1).split("?")[0];
     return VALID_TABS.has(h) ? h : "people";
   }
 
@@ -2230,6 +2230,7 @@ query($org: String!) {
   }
 
   function showAuthView(errorMsg) {
+    $("drawer").close();
     closeModal("settings-modal");
     closeModal("task-modal");
     $("auth-sec").hidden = false;
@@ -2418,6 +2419,7 @@ query($org: String!) {
         ${headRows.length ? `<ul class="list">${headRows.map(renderWs).join("")}</ul>` : '<div class="dim" style="font-size:12.5px">暂无主线动态</div>'}
         ${foldHtml}
         <div class="quick-actions">
+          ${detailBtn("person/"+p.login)}
           <button class="pill-btn sm" data-jump-tab="queue" data-jump-sub="prs" data-jump-person="${esc(p.login)}">查看 PR</button>
           <button class="pill-btn sm" data-jump-tab="tasks" data-jump-person="${esc(p.login)}">查看任务</button>
         </div>
@@ -2548,6 +2550,7 @@ query($org: String!) {
         const dot = t.effective_status === "blocked" ? "orange" : t.effective_status === "completed" ? "green" : t.effective_status === "in_progress" ? "blue" : "";
         const stTxt = { ready: "可认领", in_progress: "推进中", blocked: "被阻塞", completed: "已完成", cancelled: "已取消" }[t.effective_status] || t.effective_status;
         const chips = [
+          detailBtn("task/"+t.id),
           `<span class="mono dim">${esc(t.id)}</span>`,
           t.priority ? `<span class="tag-soft${t.priority === "P0" ? " orange" : " blue"}">${esc(t.priority)}</span>` : "",
           ...(t.repos || []).map((r) => `<span class="repo-chip">${esc(r)}</span>`),
@@ -2673,7 +2676,7 @@ query($org: String!) {
               ...(pr.task_ids || []).map((id) => `<span class="tag-soft blue mono">${esc(id)}</span>`),
             ].filter(Boolean).join("");
             const ci = pr.ci_state === "SUCCESS" ? '<span class="green-txt">通过</span>' : pr.ci_state === "FAILURE" || pr.ci_state === "ERROR" ? '<span class="red-txt">失败</span>' : pr.ci_state === "PENDING" ? '<span class="blue-txt">运行中</span>' : "";
-            return `<div class="list-row padded"><span class="dot ${pr.is_draft ? "" : "blue"}"></span><div class="row-main"><div class="row-title">${extLink(pr.url, esc(pr.title))}</div><div class="row-sub">${sub}${createButton("pr", pr)}</div></div><div class="row-end">${ci}${whoBtn(pr.author)}<span>${ago(pr.updated_at)}</span></div></div>`;
+            return `<div class="list-row padded"><span class="dot ${pr.is_draft ? "" : "blue"}"></span><div class="row-main"><div class="row-title">${extLink(pr.url, esc(pr.title))}</div><div class="row-sub">${sub}${detailBtn("pr/"+pr.repo+"/"+pr.number)}${createButton("pr", pr)}</div></div><div class="row-end">${ci}${whoBtn(pr.author)}<span>${ago(pr.updated_at)}</span></div></div>`;
           }).join("")}</div></div>`
         : '<div class="empty"><strong>没有待合 PR</strong>当前筛选条件下 PR 队列为空。</div>';
     } else if (state.queueSub === "trains") {
@@ -2687,7 +2690,7 @@ query($org: String!) {
         ? `<div class="card"><div class="list">${shown.map((iss) => {
             const sub = [`<span class="repo-chip">${esc(iss.repo)}#${iss.number}</span>`, iss.project_status ? `<span class="tag-soft${iss.project_blocked ? " orange" : " blue"}">${esc(iss.project_status)}</span>` : "", ...(iss.task_ids || []).map((id) => `<span class="tag-soft blue mono">${esc(id)}</span>`), `<span>提出：${esc(iss.author)}</span>`].filter(Boolean).join("");
             const assignee = iss.assignees.length ? iss.assignees.map(whoBtn).join("、") : '<span class="orange-txt">未认领</span>';
-            return `<div class="list-row padded"><span class="dot ${iss.assignees.length ? "green" : "orange"}"></span><div class="row-main"><div class="row-title">${extLink(iss.url, esc(iss.title))}</div><div class="row-sub">${sub}${createButton("issue", iss)}</div></div><div class="row-end">${assignee}<span>${ago(iss.updated_at)}</span></div></div>`;
+            return `<div class="list-row padded"><span class="dot ${iss.assignees.length ? "green" : "orange"}"></span><div class="row-main"><div class="row-title">${extLink(iss.url, esc(iss.title))}</div><div class="row-sub">${sub}${detailBtn("issue/"+iss.repo+"/"+iss.number)}${createButton("issue", iss)}</div></div><div class="row-end">${assignee}<span>${ago(iss.updated_at)}</span></div></div>`;
           }).join("")}</div></div>${more}`
         : '<div class="empty"><strong>没有匹配的开放 Issue</strong></div>';
     }
@@ -2710,7 +2713,7 @@ query($org: String!) {
       const latest = r.latest_commit && r.latest_commit.headline ? `${esc(r.latest_commit.headline)} · ${esc(r.latest_commit.author)}` : "暂无提交";
       const wip = [r.open_pr_count ? `<span class="blue-txt">${r.open_pr_count} PR</span>` : "", r.train_count ? `<span class="orange-txt">${r.train_count} 列车</span>` : "", r.open_issue_count ? `<span>${r.open_issue_count} Issue</span>` : ""].filter(Boolean).join(" · ");
       const auth = (r.authors_72h && r.authors_72h.length ? r.authors_72h : r.authors_7d || []).slice(0, 3).map(whoBtn).join("、");
-      return `<div class="list-row padded"><div class="row-main"><div class="row-title" style="display:flex;align-items:center;gap:6px">${extLink(r.url, esc(r.name), "mono", r.description)}${tags}</div><div class="row-sub">${latest}</div></div><div class="row-end">${wip || auth || '<span class="dim">-</span>'}<span>${r.latest_commit ? ago(r.latest_commit.committed_at) : ""}</span></div></div>`;
+      return `<div class="list-row padded"><div class="row-main"><div class="row-title" style="display:flex;align-items:center;gap:6px">${extLink(r.url, esc(r.name), "mono", r.description)}${tags}</div><div class="row-sub">${latest}${detailBtn("repo/"+r.name)}</div></div><div class="row-end">${wip || auth || '<span class="dim">-</span>'}<span>${r.latest_commit ? ago(r.latest_commit.committed_at) : ""}</span></div></div>`;
     };
 
     const groupsHtml = (d.tracks || [])
@@ -2833,6 +2836,7 @@ query($org: String!) {
           if (ap && !$("auth-sec").hidden) { ap.textContent = msg; ap.hidden = false; }
         },
       });
+      const initial = !state.data;
       state.data = board;
       state.lastRefreshOkAt = Date.now();
       state.pendingDeferredRefresh = false;
@@ -2840,6 +2844,8 @@ query($org: String!) {
       saveSettings(state.settings);
       showBoardView();
       render();
+      if (initial) linkedDetail();
+      else if ($("drawer").open) showDetail(trail.at(-1),false);
       if (isManual) showToast(`已同步 · ${((Date.now() - t0) / 1000).toFixed(1)}s`, false);
     } catch (e) {
       let msg = String((e && e.message) || e);
@@ -2863,7 +2869,84 @@ query($org: String!) {
     }
   }
 
+  function catalog(d) {
+    const items = [];
+    const add = (id, type, title, lines, url, related) =>
+      items.push({id, type, title, lines:lines.filter(Boolean), url, related});
+    for (const p of d.people) add("person/"+p.login,"成员",p.login,
+      [(p.prs || []).length+" 个 PR", (p.tasks || []).length+" 项任务", "最近活跃 · "+ago(p.last_active_at)],
+      "https://github.com/"+encodeURIComponent(p.login), (p.repos || []).map(r=>"repo/"+r));
+    for (const t of d.task_board?.tasks || []) add("task/"+t.id,"任务",t.id+" · "+t.subject,
+      [t.owner || "未认领", t.description, t.notes, t.raw?.help, t.raw?.agent?.message, t.priority,
+       t.unmet_blockers?.length && "等待 "+t.unmet_blockers.join("、")], t.raw?.agent?.artifact,
+      ["person/"+t.owner,... (t.repos || []).map(r=>"repo/"+r),... (t.blocked_by || []).map(b=>"task/"+b)]);
+    for (const [kind, rows] of [["pr",d.prs],["issue",d.issues]]) {
+      for (const x of rows) add(kind+"/"+x.repo+"/"+x.number,kind==="pr"?"PR":"Issue",
+        x.repo+" #"+x.number+" · "+x.title,
+        ["作者 · "+x.author,x.head_ref && x.head_ref+" → "+x.base_ref,
+         x.ci_state && "CI · "+x.ci_state,x.review_decision,
+         x.assignees?.length && "负责人 · "+x.assignees.join("、"),x.labels?.join(" · "),
+         "更新于 "+ago(x.updated_at)],x.url,
+        ["repo/"+x.repo,"person/"+x.author,...(x.task_ids || []).map(id=>"task/"+id)]);
+    }
+    for (const r of d.repos) add("repo/"+r.name,"仓库",r.name,
+      [r.description,r.open_pr_count+" 个 PR · "+r.open_issue_count+" 个 Issue",r.latest_commit?.headline],
+      r.url,[]);
+    return items;
+  }
+  const detailBtn = (id, label="详情") =>
+    `<button type="button" class="pill-btn sm" data-detail="${esc(id)}">${esc(label)}</button>`;
+  const trail = [];
+  function showDetail(id, remember=true) {
+    const items = catalog(state.data);
+    const entry = items.find(x=>x.id===id);
+    const drawer = $("drawer");
+    if (!entry) { drawer.close(); showToast("当前数据中未找到此项",true); return; }
+    if (remember && trail.at(-1)!==id) trail.push(id);
+    const related = items.filter(x=>entry.related.includes(x.id) || x.related.includes(id));
+    drawer.innerHTML = `<div class="detail-bar">
+      <button class="pill-btn" id="detail-back" ${trail.length<2?"disabled":""}>返回</button>
+      <span>${entry.type}</span><button class="pill-btn" id="detail-close">关闭</button></div>
+      <h2 id="detail-title">${esc(entry.title)}</h2>
+      ${entry.lines.map(line=>`<p>${esc(line)}</p>`).join("")}
+      <div class="detail-bar">${entry.url?extLink(entry.url,entry.type==="任务"?"查看产物 ↗":"打开 GitHub ↗"):""}
+        <button class="pill-btn" id="detail-copy">复制链接</button></div>
+      ${related.length?"<h3>相关内容</h3>":""}
+      ${related.map(x=>detailBtn(x.id,x.type+" · "+x.title)).join("")}`;
+    $("detail-back").onclick = () => { trail.pop(); showDetail(trail.at(-1),false); };
+    $("detail-close").onclick = () => drawer.close();
+    $("detail-copy").onclick = async e => {
+      const url = new URL(location.href);
+      url.search = "";
+      url.hash = state.tab+"?detail="+encodeURIComponent(id);
+      const btn = e.currentTarget;
+      try { await navigator.clipboard.writeText(url.href); btn.textContent="已复制"; }
+      catch { window.prompt("复制详情链接",url.href); }
+    };
+    drawer.onkeydown = e => {
+      if (!["ArrowDown","ArrowUp"].includes(e.key)) return;
+      e.preventDefault();
+      const group = items.filter(x=>x.type===entry.type);
+      showDetail(group[(group.indexOf(entry)+(e.key==="ArrowDown"?1:-1)+group.length)%group.length].id);
+    };
+    if (!drawer.open) drawer.showModal();
+    drawer.scrollTop=0;
+    $("detail-close").focus();
+  }
+  function linkedDetail() {
+    const id = new URLSearchParams(location.hash.split("?")[1] || "").get("detail");
+    if (id && state.data) showDetail(id);
+  }
+
   function boot() {
+    document.addEventListener("click", e => {
+      const btn = e.target.closest("[data-detail]");
+      if (btn && state.data) showDetail(btn.dataset.detail);
+    });
+    $("drawer").onclose = () => {
+      trail.length = 0;
+      if (location.hash.includes("?detail=")) switchTab(state.tab,true);
+    };
     initTheme();
     document.querySelectorAll("[data-tab]").forEach((btn) => { btn.onclick = () => switchTab(btn.dataset.tab, true); });
     $("nav-tabs-wrap").addEventListener("keydown", e => {
@@ -2877,7 +2960,7 @@ query($org: String!) {
       tabs[next].focus();
       tabs[next].click();
     });
-    window.addEventListener("hashchange", () => { if (state.data) switchTab(initialTabFromHash(), false); });
+    window.addEventListener("hashchange", () => { if (state.data) { switchTab(initialTabFromHash(), false); linkedDetail(); } });
 
     document.querySelectorAll("[data-close-modal]").forEach((btn) => { btn.onclick = () => closeModal(btn.dataset.closeModal); });
     document.querySelectorAll(".sheet-backdrop").forEach((bd) => { bd.addEventListener("click", (e) => { if (e.target === bd) bd.hidden = true; }); });
