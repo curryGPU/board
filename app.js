@@ -1920,7 +1920,7 @@ query($org: String!) {
         if (["FAILURE", "ERROR"].includes(pr.ci_state)) reasons.push("CI 失败");
         if (pr.review_decision === "CHANGES_REQUESTED") reasons.push("需修改");
       }
-      if (reasons.length) rows.push({ rank: 1, label: reasons.join(" · "),
+      if (reasons.length) rows.push({ rank: 1, group: reasons.includes("待我评审") ? "review" : "fix", label: reasons.join(" · "),
         title: pr.repo + "#" + pr.number + " " + pr.title, url: pr.url });
     }
     for (const issue of d.issues || []) {
@@ -2145,6 +2145,7 @@ query($org: String!) {
     track: "",
     person: "",
     query: "",
+    inboxGroup: "",
     taskFilter: "active",
     taskBusy: "",
     highlightTaskId: "",
@@ -2355,11 +2356,24 @@ query($org: String!) {
     const inbox = $("inbox");
     const rows = personalInbox(d);
     inbox.hidden = Boolean(state.person || state.query || !d.viewer_login);
-    inbox.innerHTML = `<details class="disclosure standalone" data-k="inbox">
-      <summary>与我有关 · ${rows.length} 项 · 当前已加载范围</summary>
-      ${rows.map(r => `<div class="list-row padded"><span class="tag-soft ${r.rank === 0 ? "orange" : "blue"}">${esc(r.label)}</span>
-        <div class="row-main">${r.task ? `<button class="pill-btn sm" data-inbox-task="${esc(r.task)}">${esc(r.title)}</button>` : extLink(r.url, esc(r.title))}</div></div>`).join("") || '<div class="empty">暂无待处理事项</div>'}
-    </details>`;
+    const groups = [["review","待我评审"],["fix","需修复"],["task","相关任务"],["issue","指派给我"]];
+    const groupOf = r => r.group || (r.task ? "task" : "issue");
+    const selected = state.inboxGroup;
+    const filtered = rows.filter(r => !selected || groupOf(r) === selected);
+    const row = r => `<div class="list-row padded"><span class="tag-soft ${r.rank === 0 || r.group === "fix" ? "orange" : "blue"}">${esc(r.label)}</span>
+      <div class="row-main">${r.task ? `<button class="row-link-btn" data-inbox-task="${esc(r.task)}">${esc(r.title)}</button>` : extLink(r.url, esc(r.title))}</div></div>`;
+    inbox.innerHTML = `<div class="inbox-head"><b>与我有关 · ${rows.length}</b><span>仅统计已加载内容</span>
+      ${selected ? '<button class="pill-btn sm" data-group="">显示全部</button>' : ""}</div>
+      <div class="metrics">${groups.map(([key,label])=>`<button data-group="${key}" aria-pressed="${selected===key}">
+        <span>${label}</span><strong>${rows.filter(r=>groupOf(r)===key).length}</strong></button>`).join("")}</div>
+      <div class="card">${filtered.slice(0,3).map(row).join("") || '<div class="list-row padded dim">当前没有待处理事项</div>'}
+      ${filtered.length > 3 ? `<details class="disclosure standalone" data-k="inbox-${selected}"><summary>再看 ${filtered.length-3} 项</summary>${filtered.slice(3).map(row).join("")}</details>` : ""}</div>`;
+    inbox.querySelectorAll("[data-group]").forEach(btn=>btn.onclick=()=>{
+      state.inboxGroup = selected === btn.dataset.group ? "" : btn.dataset.group;
+      renderPeopleTab(d);
+      bindDynamicEvents();
+      inbox.querySelector(`[data-group="${btn.dataset.group || selected}"]`)?.focus({preventScroll:true});
+    });
     $("people-meta").textContent = `${d.summary.people_count} 人活跃 · ${d.summary.repo_active} 仓有动态 · ${ago(d.generated_at)}更新`;
 
     const collisions = (d.hotspots || []).filter((h) => h.author_count >= 2 && (!state.person || (h.participants || []).some((p) => matchPerson(p.login))) && matchQuery(`${h.repo} ${(h.participants || []).map((p) => p.login).join(" ")}`));
