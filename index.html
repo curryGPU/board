@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
-<link rel="stylesheet" href="./style.css?v=board-ui-12">
+<link rel="stylesheet" href="./style.css?v=board-ui-13">
 </head>
 <body>
 
@@ -75,45 +75,35 @@
           <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
         </svg>
       </div>
-      <h1>连接 GitHub 组织</h1>
-      <p>零数据静态空壳。你的 Token 仅保存在当前浏览器，直连 <code>api.github.com</code> 实时聚合，仅内部成员可见。</p>
+      <h1><span id="login-org">curryGPU</span> 协同看板</h1>
     </div>
-    <div class="err-banner" id="auth-err" hidden></div>
-    <form id="auth-form" autocomplete="off">
-      <div class="field-group">
-        <div class="field-row">
-          <label for="in-org">组织</label>
-          <input id="in-org" class="mono-in" type="text" placeholder="curryGPU" required>
-        </div>
-        <div class="field-row">
-          <label for="in-config">私有配置</label>
-          <input id="in-config" class="mono-in" type="text" placeholder="curryBoard:main:board.config.json">
-        </div>
-        <div class="field-row">
-          <label for="in-token">Token</label>
-          <input id="in-token" class="mono-in" type="password" placeholder="ghp_... 或 github_pat_..." required>
-        </div>
+    <div class="err-banner" id="auth-err" role="alert" hidden></div>
+    <form id="auth-form" autocomplete="off" hidden>
+      <label for="in-token" class="login-label">GitHub Token</label>
+      <input id="in-token" type="password" placeholder="粘贴个人访问令牌" required spellcheck="false">
+      <div class="login-options">
+        <label><input type="checkbox" id="remember-login" checked>在此浏览器记住我</label>
+        <a href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">获取 Token ↗</a>
       </div>
-      <p class="field-hint">
-        <a href="https://github.com/settings/tokens/new?scopes=repo,read:org,read:project&amp;description=GitHub-Org-Board-ReadOnly" target="_blank" rel="noopener noreferrer">一键创建 Classic PAT（repo / read:org / read:project）</a>
-        · 复制 <code>gh auth token</code> 输出会自动忽略过期警告行。如使用 Fine-grained PAT，需将 Resource owner 设为目标组织，并授予 Contents / Pull requests / Issues 只读权限。仅占免费 GraphQL 限额，不消耗 CI 额度。
-      </p>
-      <div class="field-group">
-        <div class="switch-row">
-          <span>仅本次会话保存（关闭标签页清除）</span>
-          <label class="switch"><input type="checkbox" id="in-session"><span class="slider"></span></label>
+      <button type="submit" class="pill-btn primary" id="auth-submit">登录看板</button>
+      <details class="login-advanced">
+        <summary>高级设置</summary>
+        <div class="field-group">
+          <div class="field-row">
+            <label for="in-org">组织</label>
+            <input id="in-org" type="text" placeholder="curryGPU" value="curryGPU">
+          </div>
+          <div class="field-row">
+            <label for="in-config">私有配置</label>
+            <input id="in-config" class="mono-in" type="text" placeholder="仓库:分支:路径">
+          </div>
+          <label class="switch-row">每 5 分钟自动刷新<input type="checkbox" id="in-autorefresh" checked></label>
         </div>
-        <div class="switch-row">
-          <span>每 5 分钟自动刷新</span>
-          <label class="switch"><input type="checkbox" id="in-autorefresh" checked><span class="slider"></span></label>
-        </div>
-      </div>
-      <div style="display:flex;flex-direction:column;gap:8px;margin-top:16px">
-        <button type="submit" class="pill-btn primary" id="auth-submit" style="justify-content:center;padding:10px 16px;font-size:14px">连接并打开看板</button>
-        <div id="loading-preview" aria-hidden="true" hidden><i></i><i></i><i></i></div>
-        <div role="status" id="auth-progress" class="dim" style="text-align:center;font-size:12px" hidden></div>
-      </div>
+        <p class="field-hint">组织留空时使用 curryGPU。取消「记住我」后，登录信息仅在当前标签页会话中保留。</p>
+      </details>
     </form>
+    <div id="loading-preview" aria-hidden="true" hidden><i></i><i></i><i></i></div>
+    <div role="status" id="auth-progress" class="dim" hidden></div>
   </div>
 </section>
 
@@ -304,6 +294,6 @@
   <div id="command-list"></div>
 </dialog>
 <dialog id="drawer" aria-labelledby="detail-title"></dialog>
-<script src="./app.js?v=board-ui-12"></script>
+<script src="./app.js?v=board-ui-13"></script>
 </body>
 </html>
