@@ -962,3 +962,16 @@ body[data-density=compact] .metrics strong { display:inline; margin-left:12px; f
 body[data-density=compact] .quick-actions { margin-top:4px; }
 #layout-status { color:var(--label-2); font-size:12px; }
 #settings-modal .sheet { max-height:90dvh; overflow:auto; }
+
+.wall-tools { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+#wall { background:var(--bg); color:var(--label); width:100vw; max-width:none; height:100dvh; max-height:none; margin:0; padding:0 4vw 4vw; border:none; font-size:clamp(16px,1.45vw,28px); }
+#wall header { position:sticky; top:0; background:var(--bg); padding:24px 0; }
+#wall header b { margin-right:auto; font-size:1.4em; }
+#wall-sync { color:var(--label-2); font-size:.8em; }
+#wall .metrics .card { padding:1em; }
+#wall strong { font-size:2em; }
+.wall-cols { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4vw; }
+.wall-cols h2 { font-size:1.1em; }
+.wall-row { padding:.8em 0; border-top:1px solid var(--sep); overflow-wrap:anywhere; }
+.wall-row small { display:block; color:var(--label-2); margin-top:.35em; }
+@media(max-width:640px) { .wall-cols { grid-template-columns:1fr; } }

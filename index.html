@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
-<link rel="stylesheet" href="./style.css?v=board-ui-09">
+<link rel="stylesheet" href="./style.css?v=board-ui-10">
 </head>
 <body>
 
@@ -121,7 +121,8 @@
   <section id="panel-people">
     <div class="view-head">
       <h1>谁在推进</h1>
-      <div class="view-meta" id="people-meta"></div>
+      <div class="wall-tools"><div class="view-meta" id="people-meta"></div>
+        <button class="pill-btn sm" id="wall-open" title="展示团队任务与 PR (W)">团队大屏</button></div>
     </div>
     <div id="inbox"></div>
     <div id="collision-strip" hidden></div>
@@ -282,6 +283,11 @@
   </div>
 </div>
 
+<dialog id="wall" aria-label="团队大屏">
+  <header class="wall-tools"><b>团队大屏</b><span id="wall-sync"></span>
+    <button class="pill-btn" id="wall-refresh">刷新</button><button class="pill-btn" id="wall-close">退出大屏</button></header>
+  <div id="wall-grid"></div>
+</dialog>
 <dialog id="updates" aria-label="通知">
   <form method="dialog" class="detail-bar"><b>本次会话通知</b><button type="button" class="pill-btn" id="mark-all">全部已读</button><button class="pill-btn">关闭</button></form>
   <div id="notice-list"></div>
@@ -291,6 +297,6 @@
   <div id="command-list"></div>
 </dialog>
 <dialog id="drawer" aria-labelledby="detail-title"></dialog>
-<script src="./app.js?v=board-ui-09"></script>
+<script src="./app.js?v=board-ui-10"></script>
 </body>
 </html>
