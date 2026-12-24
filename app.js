@@ -2024,7 +2024,22 @@ query($org: String!) {
     return changes;
   }
 
+  function moveAction(task, target, login, alias) {
+    if (!login || !task) return "";
+    const mine=identityMatcher(login,alias);
+    if (task.effective_status==="ready" && (!task.owner || mine(task.owner)) && !task.unmet_blockers?.length)
+      return target==="in_progress" ? "claim" : "";
+    if (task.effective_status!=="in_progress" || !mine(task.owner)) return "";
+    if (target==="ready") return "release";
+    if (task.unmet_blockers?.length) return "";
+    if (target==="completed") return "done";
+    if (target==="review" && !task.raw?.awaiting_review) return "review";
+    if (target==="in_progress" && task.raw?.awaiting_review) return "resume";
+    return "";
+  }
+
   const exported = {
+    moveAction,
     boardChanges,
     agentReport,
     fileOverlap, OVERLAP_QUERY,
@@ -2171,6 +2186,7 @@ query($org: String!) {
     person: "",
     query: "",
     inboxGroup: "",
+    taskView: "list",
     taskFilter: "active",
     taskBusy: "",
     highlightTaskId: "",
@@ -2523,7 +2539,16 @@ query($org: String!) {
     const now = isoUtc(Date.now() / 1000), me = d.viewer_login || "unknown";
     const taskJson = { ...existing.raw, id: existing.id, updated_at: now };
     let msg = `task(${taskId}): update`;
-    if (action === "claim") { taskJson.status = "in_progress"; taskJson.owner = me; msg = `task(${taskId}): claim @${me}`; }
+    const targets = { claim:"in_progress", release:"ready", done:"completed", review:"review", resume:"in_progress" };
+    if (targets[action] && moveAction(existing,targets[action],me,d.viewer_alias)!==action) {
+      showToast("请检查负责人和未完成的前置任务",true); return;
+    }
+    if (targets[action]) delete taskJson.awaiting_review;
+    if (action === "review" || action === "resume") {
+      if (action === "review") taskJson.awaiting_review=true;
+      msg = `task(${taskId}): ${action}`;
+    }
+    else if (action === "claim") { taskJson.status = "in_progress"; taskJson.owner = me; msg = `task(${taskId}): claim @${me}`; }
     else if (action === "release") { taskJson.status = "pending"; taskJson.owner = ""; taskJson.help = ""; taskJson.helpers = []; msg = `task(${taskId}): release`; }
     else if (action === "done") { taskJson.status = "completed"; msg = `task(${taskId}): done`; }
     else {
@@ -2592,6 +2617,7 @@ query($org: String!) {
         const stTxt = { ready: "可认领", in_progress: "推进中", blocked: "被阻塞", completed: "已完成", cancelled: "已取消" }[t.effective_status] || t.effective_status;
         const chips = [
           detailBtn("task/"+t.id),
+          t.raw?.awaiting_review && t.status==="in_progress" ? '<span class="tag-soft orange">待验收</span>' : "",
           `<span class="mono dim">${esc(t.id)}</span>`,
           t.priority ? `<span class="tag-soft${t.priority === "P0" ? " orange" : " blue"}">${esc(t.priority)}</span>` : "",
           ...(t.repos || []).map((r) => `<span class="repo-chip">${esc(r)}</span>`),
@@ -2622,16 +2648,37 @@ query($org: String!) {
           support += actionButton("watch", member(t.raw?.watchers) ? "取消关注" : "关注");
         }
         let acts = "";
-        if (canWrite) {
-          const dis = state.taskBusy === t.id ? " disabled" : "";
-          if (t.effective_status === "ready") acts = `<button type="button" class="pill-btn sm"${dis} data-task-act="claim" data-task-id="${esc(t.id)}">认领</button>`;
-          else if (t.effective_status === "in_progress") acts = `<button type="button" class="pill-btn sm primary"${dis} data-task-act="done" data-task-id="${esc(t.id)}">完成</button><button type="button" class="pill-btn sm"${dis} data-task-act="release" data-task-id="${esc(t.id)}">释放</button>`;
+        if (canWrite && state.taskView!=="board") {
+
+          if (moveAction(t,"in_progress",me,d.viewer_alias)==="claim") acts=actionButton("claim","认领");
+          if (moveAction(t,"completed",me,d.viewer_alias)) acts+=actionButton("done","完成");
+          if (moveAction(t,"ready",me,d.viewer_alias)) acts+=actionButton("release","释放");
         }
+
         return `<div class="list-row padded${state.highlightTaskId === t.id ? " hl" : ""}" data-task-row="${esc(t.id)}"><span class="dot ${dot}"></span><div class="row-main"><div class="row-title">${esc(t.subject)}</div><div class="row-sub">${chips}</div>${progress}${help}${support ? `<div class="row-sub">${support}</div>` : ""}</div><div class="row-end"><span class="${dot === "orange" ? "orange-txt" : dot === "blue" ? "blue-txt" : "dim"}">${t.owner ? whoBtn(t.owner) : esc(stTxt)}</span>${acts}<span>${ago(t.updated_at)}</span></div></div>`;
       };
-      $("tasks-body").innerHTML = buildDagSvg(allTasks.filter(matches))
+      const viewSwitch = `<div class="segmented">${[["list","列表"],["board","看板"],["dag","依赖图"]].map(([k,v])=>
+        `<button class="seg-btn${state.taskView===k?" on":""}" data-view="${k}">${v}</button>`).join("")}</div>`;
+      $("task-controls").innerHTML = viewSwitch + (state.taskView==="board" ? "" : $("task-controls").innerHTML);
+      const graph = state.taskView==="dag" ? buildDagSvg(allTasks.filter(matches)) || '<p class="dim">当前任务之间暂无依赖</p>' : "";
+      $("tasks-body").innerHTML = graph
         + (filtered.length ? `<div class="card"><div class="list">${filtered.map(renderRow).join("")}</div></div>` : '<div class="empty">当前筛选条件下没有匹配任务。</div>')
         + (doneMatches.length ? `<details class="disclosure standalone" data-k="tasks-done"><summary>已完成 / 已取消（${doneMatches.length} 项）</summary><div class="card" style="margin-top:8px"><div class="list">${doneMatches.map(renderRow).join("")}</div></div></details>` : "");
+
+      if (state.taskView==="board") {
+        const columns=[["ready","可认领"],["in_progress","推进中"],["review","待验收"],["blocked","被阻塞"],["completed","已完成"]];
+        const stage=t=>t.status==="in_progress" && t.raw?.awaiting_review ? "review" : t.effective_status;
+        const card=t=>{
+          const actions=canWrite ? columns.map(([key])=>moveAction(t,key,d.viewer_login,d.viewer_alias)).filter(Boolean) : [];
+          const labels={claim:"认领",done:"完成",release:"释放",review:"提交验收",resume:"继续推进"};
+          return `<article class="card" draggable="${!!actions.length && !state.taskBusy}" data-move="${esc(t.id)}">
+            ${renderRow(t)}<div class="move-actions">${actions.map(a=>`<button class="pill-btn sm" data-task-id="${esc(t.id)}" data-task-act="${a}" ${state.taskBusy?"disabled":""}>${labels[a]}</button>`).join("")}</div></article>`;
+        };
+        $("tasks-body").innerHTML=`<div class="lanes">${columns.map(([key,name])=>{
+          const rows=allTasks.filter(t=>matches(t) && stage(t)===key);
+          return `<section data-lane="${key}"><h3>${name} · ${rows.length}</h3>${rows.map(card).join("")}</section>`;
+        }).join("")}</div>`;
+      }
     }
 
     const pb = d.project_board, pw = $("projects-wrap");
@@ -2768,6 +2815,33 @@ query($org: String!) {
   }
 
   function bindDynamicEvents() {
+    document.querySelectorAll("[data-view]").forEach(btn=>btn.onclick=()=>{
+      state.taskView=btn.dataset.view; state.taskFilter="active"; render();
+    });
+    let dragging=null;
+    const lanes=document.querySelectorAll("[data-lane]");
+    const clear=()=>{dragging=null; lanes.forEach(el=>el.classList.remove("available"));};
+    const permission=lane=>moveAction(dragging,lane.dataset.lane,state.data.viewer_login,state.data.viewer_alias);
+    document.querySelectorAll("[data-move]").forEach(card=>{
+      card.ondragstart=e=>{
+        if (e.target!==card) return;
+        dragging=state.data.task_board.tasks.find(t=>t.id===card.dataset.move);
+        e.dataTransfer.setData("text/plain",card.dataset.move);
+        lanes.forEach(el=>el.classList.toggle("available",!!permission(el)));
+      };
+      card.ondragend=clear;
+    });
+    lanes.forEach(lane=>{
+      lane.ondragover=e=>{ if (dragging) e.preventDefault(); };
+      lane.ondrop=e=>{
+        if (!dragging) return;
+        e.preventDefault();
+        const action=permission(lane), task=dragging;
+        clear();
+        if (!action) { showToast("不能移至此列，请检查依赖和负责人",true); return; }
+        mutateTask(task.id,action);
+      };
+    });
     document.querySelectorAll("[data-create-from]").forEach(btn => {
       btn.onclick = () => {
         if ($("tf-submit").disabled) return;
@@ -2789,6 +2863,7 @@ query($org: String!) {
     document.querySelectorAll("[data-inbox-task]").forEach(btn => {
       btn.onclick = () => {
         state.taskFilter = "active";
+        state.taskView="list";
         state.highlightTaskId = btn.dataset.inboxTask;
         switchTab("tasks", true);
         render();

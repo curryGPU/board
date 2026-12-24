@@ -87,3 +87,17 @@ test("notifications ignore first load, other accounts and absent records", () =>
   assert.deepEqual(board.boardChanges(a,{...b,prs:[]}),[]);
   assert.equal(board.boardChanges(a,b)[0].id,"pr/a/1");
 });
+
+test("board transitions check ownership, stage and unresolved dependencies", () => {
+  const move=board.moveAction;
+  const t={owner:"me",effective_status:"in_progress",raw:{}};
+  assert.equal(move(t,"review","me"),"review");
+  t.raw.awaiting_review=true;
+  assert.equal(move(t,"in_progress","me"),"resume");
+  assert.equal(move(t,"completed","other"),"");
+  assert.equal(move(t,"completed","me"),"done");
+  t.unmet_blockers=["T-001"];
+  assert.equal(move(t,"completed","me"),"");
+  assert.equal(move({effective_status:"blocked"},"in_progress","me"),"");
+  assert.equal(move({effective_status:"ready"},"in_progress","me"),"claim");
+});
