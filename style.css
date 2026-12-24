@@ -870,3 +870,20 @@ details.disclosure > summary:hover { color: var(--blue); }
   .search-box input, .search-box input:focus { width:clamp(88px, 30vw, 140px); }
   .list-row { scroll-margin-top:120px; }
 }
+
+.quick-actions { display:flex; gap:8px; margin-top:10px; justify-content:flex-end; }
+:where(button, a, summary):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+:where(.seg-btn,.icon-btn,.filter-pill,.who-btn):active { transform:scale(.96); }
+.card-grid .card { transition:transform .16s var(--ease), box-shadow .16s var(--ease); }
+.card-grid .card:focus-within { box-shadow:0 0 0 2px var(--blue); }
+@media (hover:hover) and (pointer:fine) {
+  .card-grid .card:hover { box-shadow:0 6px 20px var(--sep),var(--shadow-sm); }
+  .quick-actions { opacity:0; transition:opacity .16s; }
+  .card:is(:hover,:focus-within) .quick-actions { opacity:1; }
+  .card-grid .list-row:hover { background:var(--fill-hover); border-radius:6px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes revealPanel { from { opacity:.3; transform:translateY(4px); } }
+  section[id^="panel-"]:not([hidden]), details[open] > :not(summary) { animation:revealPanel .18s var(--ease); }
+  @media (hover:hover) { .card-grid .card:hover { transform:translateY(-2px); } }
+}
