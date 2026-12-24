@@ -56,3 +56,16 @@ test("prefill combines PR and issue without overwriting or duplicating draft", (
   assert.deepEqual(board.appendTaskSource(pr,"issue",{repo:"api",number:1,title:"C"}),
     {subject:source.title, repos:"core.ui, api", refs:"pr:core.ui#15, issue:api#1"});
 });
+
+test("radar only counts distinct authors and flags missing data", () => {
+  const pr = login => ({author:{login},files:{totalCount:1,nodes:[{path:"a.js"}]}});
+  const nodes = [pr("A"),pr("a")];
+  assert.deepEqual(board.fileOverlap({totalCount:2,nodes}), {matches:[],incomplete:false});
+  const result = board.fileOverlap({totalCount:5,nodes:[...nodes,pr("b"),null]});
+  assert.equal(result.matches[0][0],"a.js");
+  assert.equal(result.incomplete,true);
+  const big = pr("B");
+  big.files.totalCount = 200;
+  assert.ok(board.fileOverlap({totalCount:1,nodes:[big]}).incomplete);
+  assert.throws(()=>board.fileOverlap(null));
+});
