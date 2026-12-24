@@ -2417,6 +2417,10 @@ query($org: String!) {
         <div class="person-head">${avatarHtml(p.login)}<div class="person-info"><div class="person-name">${whoBtn(p.login)}</div><div class="person-sub">${esc(subBits || "近期活跃")}</div></div><span class="person-age">${ago(p.last_active_at)}</span></div>
         ${headRows.length ? `<ul class="list">${headRows.map(renderWs).join("")}</ul>` : '<div class="dim" style="font-size:12.5px">暂无主线动态</div>'}
         ${foldHtml}
+        <div class="quick-actions">
+          <button class="pill-btn sm" data-jump-tab="queue" data-jump-sub="prs" data-jump-person="${esc(p.login)}">查看 PR</button>
+          <button class="pill-btn sm" data-jump-tab="tasks" data-jump-person="${esc(p.login)}">查看任务</button>
+        </div>
       </div>`;
     });
     $("people-body").innerHTML = `<div class="card-grid">${cards.join("")}</div>`;
@@ -2862,6 +2866,17 @@ query($org: String!) {
   function boot() {
     initTheme();
     document.querySelectorAll("[data-tab]").forEach((btn) => { btn.onclick = () => switchTab(btn.dataset.tab, true); });
+    $("nav-tabs-wrap").addEventListener("keydown", e => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+      const tabs = [...$("nav-tabs-wrap").querySelectorAll("[data-tab]")];
+      const i = tabs.indexOf(e.target);
+      if (i < 0) return;
+      e.preventDefault();
+      const next = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 :
+        (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+      tabs[next].focus();
+      tabs[next].click();
+    });
     window.addEventListener("hashchange", () => { if (state.data) switchTab(initialTabFromHash(), false); });
 
     document.querySelectorAll("[data-close-modal]").forEach((btn) => { btn.onclick = () => closeModal(btn.dataset.closeModal); });
