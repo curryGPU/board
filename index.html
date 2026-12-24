@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
-<link rel="stylesheet" href="./style.css?v=board-ui-10">
+<link rel="stylesheet" href="./style.css?v=board-ui-11">
 </head>
 <body>
 
@@ -110,13 +110,19 @@
       </div>
       <div style="display:flex;flex-direction:column;gap:8px;margin-top:16px">
         <button type="submit" class="pill-btn primary" id="auth-submit" style="justify-content:center;padding:10px 16px;font-size:14px">连接并打开看板</button>
-        <div id="auth-progress" class="dim" style="text-align:center;font-size:12px" hidden></div>
+        <div id="loading-preview" aria-hidden="true" hidden><i></i><i></i><i></i></div>
+        <div role="status" id="auth-progress" class="dim" style="text-align:center;font-size:12px" hidden></div>
       </div>
     </form>
   </div>
 </section>
 
 <main class="container" id="board-root" hidden>
+  <aside id="stale" hidden>
+    <span role="status" id="stale-message"></span>
+    <button class="pill-btn sm" id="retry">重新同步</button>
+    <details><summary>查看原因</summary><p id="stale-reason"></p></details>
+  </aside>
   <!-- Tab 1: 谁在推进 -->
   <section id="panel-people">
     <div class="view-head">
@@ -297,6 +303,6 @@
   <div id="command-list"></div>
 </dialog>
 <dialog id="drawer" aria-labelledby="detail-title"></dialog>
-<script src="./app.js?v=board-ui-10"></script>
+<script src="./app.js?v=board-ui-11"></script>
 </body>
 </html>
