@@ -109,6 +109,7 @@ query($org: String!, $since: GitTimestamp!, $cursor: String) {
             additions
             deletions
             reviewDecision
+            reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
             author { login }
             labels(first: 6) { nodes { name } }
             commits(last: 1) {
@@ -341,7 +342,7 @@ query($org: String!) {
     }
     const userLogin = authorObj.user && typeof authorObj.user === "object" ? authorObj.user.login : null;
     const raw = String(userLogin || authorObj.name || authorObj.login || "unknown").trim() || "unknown";
-    const mapped = aliases[raw] || raw;
+    const mapped = aliases[raw.toLowerCase()] || raw;
     const lower = mapped.toLowerCase();
     const rawLower = raw.toLowerCase();
     return {
@@ -353,7 +354,7 @@ query($org: String!) {
 
   function resolveLoginStr(login, aliases, ignoreSet, botSet) {
     const raw = String(login || "unknown").trim() || "unknown";
-    const mapped = aliases[raw] || raw;
+    const mapped = aliases[raw.toLowerCase()] || raw;
     const lower = mapped.toLowerCase();
     const rawLower = raw.toLowerCase();
     return {
@@ -932,8 +933,8 @@ query($org: String!) {
     const hotspotCutoff = nowTs - hotspotHours * 3600;
     const quietCutoff = nowTs - quietDays * 86400;
 
-    const aliases = {};
-    for (const [k, v] of Object.entries(cfg.aliases || {})) aliases[String(k)] = String(v);
+    const aliases = Object.create(null);
+    for (const [k, v] of Object.entries(cfg.aliases || {})) aliases[String(k).toLowerCase()] = String(v);
     const ignoreSet = new Set((cfg.ignore_authors || []).map((x) => String(x).toLowerCase()));
     const botSet = new Set((cfg.bot_authors || []).map((x) => String(x).toLowerCase()));
     const sharedSet = new Set(cfg.shared_repos || []);
@@ -1122,6 +1123,7 @@ query($org: String!) {
           base_ref: String(pr.baseRefName || defaultBranch),
           additions: Number(pr.additions || 0),
           deletions: Number(pr.deletions || 0),
+          reviewers: (pr.reviewRequests?.nodes || []).map(r => r?.requestedReviewer?.login).filter(Boolean),
           review_decision: pr.reviewDecision || null,
           ci_state: ciState,
           labels,
@@ -1765,8 +1767,8 @@ query($org: String!) {
     }
 
     // Step 3: Optional Org Projects v2 fetch
-    const aliases = {};
-    for (const [k, v] of Object.entries(cfg.aliases || {})) aliases[String(k)] = String(v);
+    const aliases = Object.create(null);
+    for (const [k, v] of Object.entries(cfg.aliases || {})) aliases[String(k).toLowerCase()] = String(v);
     const ignoreSet = new Set((cfg.ignore_authors || []).map((x) => String(x).toLowerCase()));
     const botSet = new Set((cfg.bot_authors || []).map((x) => String(x).toLowerCase()));
 
@@ -1807,6 +1809,7 @@ query($org: String!) {
 
     const board = buildBoard(rawRepos, cfg, "browser-graphql", nowTs, projectBoard, rawTaskEntries);
     board.viewer_login = viewerLogin;
+    board.viewer_alias = aliases[viewerLogin.toLowerCase()] || viewerLogin;
     board.config_loaded = configLoaded;
     board.config_source = configLoaded ? `${targetOrg}/${cfgRepo}:${cfgExpr}` : "";
     board.config_repo = cfgRepo;
@@ -1817,7 +1820,36 @@ query($org: String!) {
   }
 
   // Export core engine for Node.js tests
+  function personalInbox(d) {
+    if (!d.viewer_login) return [];
+    const names = [d.viewer_login, d.viewer_alias].filter(Boolean).map(x => x.toLowerCase());
+    const mine = login => names.includes(String(login || "").toLowerCase());
+    const rows = [];
+    for (const t of d.task_board?.tasks || []) {
+      if (!mine(t.owner) || ["completed", "cancelled"].includes(t.effective_status)) continue;
+      const waiting = t.unmet_blockers?.length;
+      rows.push({ rank: waiting ? 0 : 3, label: waiting ? "等待 " + t.unmet_blockers.join(", ") : "我的任务",
+        title: t.id + " " + t.subject, task: t.id });
+    }
+    for (const pr of d.prs || []) {
+      const reasons = [];
+      if (!pr.is_draft && pr.reviewers?.some(mine)) reasons.push("待我评审");
+      if (mine(pr.author)) {
+        if (["FAILURE", "ERROR"].includes(pr.ci_state)) reasons.push("CI 失败");
+        if (pr.review_decision === "CHANGES_REQUESTED") reasons.push("需修改");
+      }
+      if (reasons.length) rows.push({ rank: 1, label: reasons.join(" · "),
+        title: pr.repo + "#" + pr.number + " " + pr.title, url: pr.url });
+    }
+    for (const issue of d.issues || []) {
+      if (issue.assignees?.some(mine)) rows.push({ rank: 2, label: "指派给我",
+        title: issue.repo + "#" + issue.number + " " + issue.title, url: issue.url });
+    }
+    return rows.sort((a, b) => a.rank - b.rank);
+  }
+
   const exported = {
+    personalInbox,
     DEFAULT_CONFIG,
     BOOT_CONFIG_QUERY,
     REPOS_GRAPHQL_QUERY,
@@ -2162,6 +2194,14 @@ query($org: String!) {
   // ---------- Tab 1: 谁在推进 ----------
 
   function renderPeopleTab(d) {
+    const inbox = $("inbox");
+    const rows = personalInbox(d);
+    inbox.hidden = Boolean(state.person || state.query || !d.viewer_login);
+    inbox.innerHTML = `<details class="disclosure standalone" data-k="inbox">
+      <summary>与我有关 · ${rows.length} 项 · 当前已加载范围</summary>
+      ${rows.map(r => `<div class="list-row padded"><span class="tag-soft ${r.rank === 0 ? "orange" : "blue"}">${esc(r.label)}</span>
+        <div class="row-main">${r.task ? `<button class="pill-btn sm" data-inbox-task="${esc(r.task)}">${esc(r.title)}</button>` : extLink(r.url, esc(r.title))}</div></div>`).join("") || '<div class="empty">暂无待处理事项</div>'}
+    </details>`;
     $("people-meta").textContent = `${d.summary.people_count} 人活跃 · ${d.summary.repo_active} 仓有动态 · ${ago(d.generated_at)}更新`;
 
     const collisions = (d.hotspots || []).filter((h) => h.author_count >= 2 && (!state.person || (h.participants || []).some((p) => matchPerson(p.login))) && matchQuery(`${h.repo} ${(h.participants || []).map((p) => p.login).join(" ")}`));
@@ -2459,6 +2499,15 @@ query($org: String!) {
   }
 
   function bindDynamicEvents() {
+    document.querySelectorAll("[data-inbox-task]").forEach(btn => {
+      btn.onclick = () => {
+        state.taskFilter = "active";
+        state.highlightTaskId = btn.dataset.inboxTask;
+        switchTab("tasks", true);
+        render();
+        document.querySelector(`[data-task-row="${CSS.escape(state.highlightTaskId)}"]`)?.scrollIntoView({block: "center"});
+      };
+    });
     document.querySelectorAll("[data-hotspot]").forEach((btn) => { btn.onclick = () => { state.expandedHotspot = state.expandedHotspot === btn.dataset.hotspot ? "" : btn.dataset.hotspot; renderPeopleTab(state.data); bindDynamicEvents(); }; });
     document.querySelectorAll("[data-person]").forEach((btn) => { btn.onclick = () => { state.person = state.person.toLowerCase() === btn.dataset.person.toLowerCase() ? "" : btn.dataset.person; render(); }; });
     document.querySelectorAll("[data-jump-tab]").forEach((btn) => { btn.onclick = () => { if (btn.dataset.jumpPerson) state.person = btn.dataset.jumpPerson; if (btn.dataset.jumpSub) state.queueSub = btn.dataset.jumpSub; switchTab(btn.dataset.jumpTab, true); render(); }; });
