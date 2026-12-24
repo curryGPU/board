@@ -850,6 +850,7 @@ query($org: String!) {
       const updatedAt = t.updated_at || t.created_at || null;
       outTasks.push({
         id: tid,
+        raw: t,
         sha: shaMap.get(tid) || "",
         subject: String(t.subject || "").trim(),
         description: String(t.description || "").trim(),
@@ -1822,13 +1823,15 @@ query($org: String!) {
   // Export core engine for Node.js tests
   function personalInbox(d) {
     if (!d.viewer_login) return [];
-    const names = [d.viewer_login, d.viewer_alias].filter(Boolean).map(x => x.toLowerCase());
-    const mine = login => names.includes(String(login || "").toLowerCase());
+    const mine = identityMatcher(d.viewer_login, d.viewer_alias);
     const rows = [];
     for (const t of d.task_board?.tasks || []) {
-      if (!mine(t.owner) || ["completed", "cancelled"].includes(t.effective_status)) continue;
+      if (["completed", "cancelled"].includes(t.effective_status)) continue;
+      const helping = Array.isArray(t.raw?.helpers) && t.raw.helpers.some(mine);
+      const watching = Array.isArray(t.raw?.watchers) && t.raw.watchers.some(mine);
+      if (!mine(t.owner) && !helping && !watching) continue;
       const waiting = t.unmet_blockers?.length;
-      rows.push({ rank: waiting ? 0 : 3, label: waiting ? "等待 " + t.unmet_blockers.join(", ") : "我的任务",
+      rows.push({ rank: waiting ? 0 : 3, label: waiting ? "等待 " + t.unmet_blockers.join(", ") : mine(t.owner) ? "我的任务" : helping ? "我在协助" : "我关注的",
         title: t.id + " " + t.subject, task: t.id });
     }
     for (const pr of d.prs || []) {
@@ -1848,7 +1851,26 @@ query($org: String!) {
     return rows.sort((a, b) => a.rank - b.rank);
   }
 
+  function identityMatcher(me, alias) {
+    const names = [me, alias].filter(Boolean).map(x => x.toLowerCase());
+    return login => names.includes(String(login || "").toLowerCase());
+  }
+
+  function supportUpdate(task, action, me, text = "", alias) {
+    const mine = identityMatcher(me, alias);
+    const owner = mine(task.owner);
+    if (!me || ["completed", "cancelled"].includes(task.status)) return null;
+    if (action === "request" && owner && text.trim()) return { help: text.trim(), helpers: [] };
+    if (action === "resolve" && owner) return { help: "", helpers: [] };
+    if (action !== "watch" && !(action === "assist" && task.help && !owner)) return null;
+    const key = action === "watch" ? "watchers" : "helpers";
+    const list = Array.isArray(task[key]) ? task[key] : [];
+    const others = list.filter(x => !mine(x));
+    return { [key]: others.length === list.length ? [...list, me] : others };
+  }
+
   const exported = {
+    supportUpdate,
     personalInbox,
     DEFAULT_CONFIG,
     BOOT_CONFIG_QUERY,
@@ -2314,13 +2336,21 @@ query($org: String!) {
     const d = state.data;
     if (!d || !d.config_repo || !state.settings.token) { showToast("未配置私有任务仓，无法写入", true); return; }
     const existing = ((d.task_board && d.task_board.tasks) || []).find((x) => x.id === taskId);
-    if (!existing) return;
+    if (!existing || state.taskBusy || !d.viewer_login) return;
+    if (!existing.raw || !existing.sha) { showToast("任务版本缺失，请刷新后重试", true); return; }
     const now = isoUtc(Date.now() / 1000), me = d.viewer_login || "unknown";
-    const taskJson = { id: existing.id, subject: existing.subject, description: existing.description || "", status: existing.status, owner: existing.owner || "", priority: existing.priority || "", repos: existing.repos || [], blocked_by: existing.blocked_by || [], refs: existing.raw_refs || [], notes: existing.notes || "", created_by: existing.created_by || me, created_at: existing.created_at || now, updated_at: now };
+    const taskJson = { ...existing.raw, id: existing.id, updated_at: now };
     let msg = `task(${taskId}): update`;
     if (action === "claim") { taskJson.status = "in_progress"; taskJson.owner = me; msg = `task(${taskId}): claim @${me}`; }
-    else if (action === "release") { taskJson.status = "pending"; taskJson.owner = ""; msg = `task(${taskId}): release`; }
+    else if (action === "release") { taskJson.status = "pending"; taskJson.owner = ""; taskJson.help = ""; taskJson.helpers = []; msg = `task(${taskId}): release`; }
     else if (action === "done") { taskJson.status = "completed"; msg = `task(${taskId}): done`; }
+    else {
+      const reason = action === "request" ? window.prompt("需要什么帮助？内容会写入共享任务。") : "";
+      const patch = supportUpdate(taskJson, action, me, reason || "", d.viewer_alias);
+      if (!patch) return;
+      Object.assign(taskJson, patch);
+      msg = `task(${taskId}): ${action} @${me}`;
+    }
     state.taskBusy = taskId; renderTasksTab(d); bindDynamicEvents();
     try {
       await writeTaskFile({ token: state.settings.token, org: d.org, repo: d.config_repo, branch: d.config_branch || "main", dir: d.tasks_dir || "tasks", task: taskJson, sha: existing.sha || "", message: msg });
@@ -2384,13 +2414,28 @@ query($org: String!) {
           ...(t.unmet_blockers || []).map((b) => `<span class="tag-soft orange">等 ${esc(b)}</span>`),
           ...(t.refs || []).map((r) => extLink(r.url, esc(r.label), "tag-soft mono", r.title)),
         ].filter(Boolean).join("");
+        const me = d.viewer_login || "";
+        const mine = identityMatcher(me, d.viewer_alias);
+        const owner = mine(t.owner);
+        const member = list => Array.isArray(list) && list.some(mine);
+        const helpers = Array.isArray(t.raw?.helpers) ? t.raw.helpers : [];
+        const active = !["completed", "cancelled"].includes(t.status);
+        const help = active && t.raw?.help ? `<div class="row-sub"><span class="orange-txt">求助 · ${esc(t.raw.help)}</span>
+          ${helpers.length ? "协助中 " + helpers.map(esc).join("、") : ""}</div>` : "";
+        const actionButton = (action, label) => `<button type="button" class="pill-btn sm" data-task-act="${action}" data-task-id="${esc(t.id)}" ${state.taskBusy ? "disabled" : ""}>${label}</button>`;
+        let support = "";
+        if (active && canWrite && me) {
+          if (owner) support += help ? actionButton("resolve", "结束求助") : actionButton("request", "求助");
+          else if (help) support += actionButton("assist", member(helpers) ? "退出协助" : "我来帮忙");
+          support += actionButton("watch", member(t.raw?.watchers) ? "取消关注" : "关注");
+        }
         let acts = "";
         if (canWrite) {
           const dis = state.taskBusy === t.id ? " disabled" : "";
           if (t.effective_status === "ready") acts = `<button type="button" class="pill-btn sm"${dis} data-task-act="claim" data-task-id="${esc(t.id)}">认领</button>`;
           else if (t.effective_status === "in_progress") acts = `<button type="button" class="pill-btn sm primary"${dis} data-task-act="done" data-task-id="${esc(t.id)}">完成</button><button type="button" class="pill-btn sm"${dis} data-task-act="release" data-task-id="${esc(t.id)}">释放</button>`;
         }
-        return `<div class="list-row padded${state.highlightTaskId === t.id ? " hl" : ""}" data-task-row="${esc(t.id)}"><span class="dot ${dot}"></span><div class="row-main"><div class="row-title">${esc(t.subject)}</div><div class="row-sub">${chips}</div></div><div class="row-end"><span class="${dot === "orange" ? "orange-txt" : dot === "blue" ? "blue-txt" : "dim"}">${t.owner ? whoBtn(t.owner) : esc(stTxt)}</span>${acts}<span>${ago(t.updated_at)}</span></div></div>`;
+        return `<div class="list-row padded${state.highlightTaskId === t.id ? " hl" : ""}" data-task-row="${esc(t.id)}"><span class="dot ${dot}"></span><div class="row-main"><div class="row-title">${esc(t.subject)}</div><div class="row-sub">${chips}</div>${help}${support ? `<div class="row-sub">${support}</div>` : ""}</div><div class="row-end"><span class="${dot === "orange" ? "orange-txt" : dot === "blue" ? "blue-txt" : "dim"}">${t.owner ? whoBtn(t.owner) : esc(stTxt)}</span>${acts}<span>${ago(t.updated_at)}</span></div></div>`;
       };
       $("tasks-body").innerHTML = buildDagSvg(allTasks.filter(matches))
         + (filtered.length ? `<div class="card"><div class="list">${filtered.map(renderRow).join("")}</div></div>` : '<div class="empty">当前筛选条件下没有匹配任务。</div>')

@@ -23,3 +23,26 @@ test("load resolves configured aliases regardless of GitHub login case", async (
   const d = await board.collectOrgBoard({token:"mock", org:"sample", configRepo:"settings", configPath:"main:board.config.json", fetchImpl});
   assert.equal(d.viewer_alias, "dev");
 });
+
+test("help and watch participation is reversible without changing ownership", () => {
+  const t = {owner:"Dev", status:"in_progress"};
+  const apply = (action, me, text) => Object.assign(t, board.supportUpdate(t, action, me, text));
+  assert.equal(board.supportUpdate(t, "request", "other", "test"), null);
+  apply("request", "dev", "test");
+  apply("assist", "other");
+  apply("watch", "Other");
+  const inbox = () => board.personalInbox({ viewer_login:"other", task_board:{tasks:[{raw:t, owner:t.owner}]} });
+  assert.equal(inbox()[0].label, "我在协助");
+  apply("resolve", "dev");
+  assert.equal(inbox()[0].label, "我关注的");
+  apply("watch", "other");
+  assert.deepEqual(inbox(), []);
+  assert.equal(t.owner, "Dev");
+});
+
+test("support accepts configured aliases and rejects missing identity", () => {
+  const t = {owner:"Dev", watchers:["dev"]};
+  assert.equal(board.supportUpdate(t,"watch",null), null);
+  assert.deepEqual(board.supportUpdate(t,"watch","Me","","Dev"), {watchers:[]});
+  assert.equal(board.supportUpdate(t,"request","Me","QA","dev").help,"QA");
+});
