@@ -78,3 +78,12 @@ test("agent reports surface to the human owner until release", () => {
   t.status = "pending";
   assert.equal(board.agentReport(t),null);
 });
+
+test("notifications ignore first load, other accounts and absent records", () => {
+  const a={viewer_login:"dev",prs:[{repo:"a",number:1,ci_state:"PENDING"}]};
+  const b={viewer_login:"dev",prs:[{repo:"a",number:1,ci_state:"SUCCESS"}]};
+  assert.deepEqual(board.boardChanges(null,a),[]);
+  assert.deepEqual(board.boardChanges(a,{...b,viewer_login:"other"}),[]);
+  assert.deepEqual(board.boardChanges(a,{...b,prs:[]}),[]);
+  assert.equal(board.boardChanges(a,b)[0].id,"pr/a/1");
+});
