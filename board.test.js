@@ -46,3 +46,13 @@ test("support accepts configured aliases and rejects missing identity", () => {
   assert.deepEqual(board.supportUpdate(t,"watch","Me","","Dev"), {watchers:[]});
   assert.equal(board.supportUpdate(t,"request","Me","QA","dev").help,"QA");
 });
+
+test("prefill combines PR and issue without overwriting or duplicating draft", () => {
+  const source = {repo:"core.ui",number:15,title:"A & B"};
+  const pr = board.appendTaskSource({subject:"",repos:"",refs:""}, "pr", source);
+  assert.equal(pr.subject,source.title);
+  assert.deepEqual(board.parseTaskRefStr(pr.refs),{kind:"pr",repo:"core.ui",number:15});
+  assert.deepEqual(board.appendTaskSource(pr,"pr",source),pr);
+  assert.deepEqual(board.appendTaskSource(pr,"issue",{repo:"api",number:1,title:"C"}),
+    {subject:source.title, repos:"core.ui, api", refs:"pr:core.ui#15, issue:api#1"});
+});

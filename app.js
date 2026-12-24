@@ -1869,7 +1869,22 @@ query($org: String!) {
     return { [key]: others.length === list.length ? [...list, me] : others };
   }
 
+  function appendTaskSource(draft, kind, item) {
+    const ref = `${kind}:${item.repo}#${item.number}`;
+    const append = (csv, value) => {
+      const parts = csv.split(",").map(s => s.trim()).filter(Boolean);
+      if (!parts.some(p => p.toLowerCase() === value.toLowerCase())) parts.push(value);
+      return parts.join(", ");
+    };
+    return {
+      subject: draft.subject.trim() ? draft.subject : item.title,
+      repos: append(draft.repos, item.repo),
+      refs: append(draft.refs, ref)
+    };
+  }
+
   const exported = {
+    appendTaskSource,
     supportUpdate,
     personalInbox,
     DEFAULT_CONFIG,
@@ -2456,6 +2471,8 @@ query($org: String!) {
   // ---------- Tab 3: PR & Issue (Single Focused List via Sub-Segmented Control) ----------
 
   function renderQueueTab(d) {
+    const createButton = (kind, item) => d.config_repo && d.task_board?.status !== "disabled"
+      ? `<button type="button" class="pill-btn sm" data-create-from="${kind}:${esc(item.repo)}#${item.number}">转为任务</button>` : "";
     const prs = (d.prs || []).filter((pr) => matchPerson(pr.author) && matchQuery(`${pr.repo} #${pr.number} ${pr.title} ${pr.author} ${pr.head_ref}`));
     const trains = (d.trains || []).filter((tr) => matchPerson(tr.author) && matchQuery(`${tr.branch} ${tr.repos.join(" ")} ${tr.author} ${tr.headline}`));
     const is = d.issues_summary || { total: 0, assigned: 0, unassigned: 0, by_repo: [] };
@@ -2493,7 +2510,7 @@ query($org: String!) {
               ...(pr.task_ids || []).map((id) => `<span class="tag-soft blue mono">${esc(id)}</span>`),
             ].filter(Boolean).join("");
             const ci = pr.ci_state === "SUCCESS" ? '<span class="green-txt">通过</span>' : pr.ci_state === "FAILURE" || pr.ci_state === "ERROR" ? '<span class="red-txt">失败</span>' : pr.ci_state === "PENDING" ? '<span class="blue-txt">运行中</span>' : "";
-            return `<div class="list-row padded"><span class="dot ${pr.is_draft ? "" : "blue"}"></span><div class="row-main"><div class="row-title">${extLink(pr.url, esc(pr.title))}</div><div class="row-sub">${sub}</div></div><div class="row-end">${ci}${whoBtn(pr.author)}<span>${ago(pr.updated_at)}</span></div></div>`;
+            return `<div class="list-row padded"><span class="dot ${pr.is_draft ? "" : "blue"}"></span><div class="row-main"><div class="row-title">${extLink(pr.url, esc(pr.title))}</div><div class="row-sub">${sub}${createButton("pr", pr)}</div></div><div class="row-end">${ci}${whoBtn(pr.author)}<span>${ago(pr.updated_at)}</span></div></div>`;
           }).join("")}</div></div>`
         : '<div class="empty"><strong>没有待合 PR</strong>当前筛选条件下 PR 队列为空。</div>';
     } else if (state.queueSub === "trains") {
@@ -2507,7 +2524,7 @@ query($org: String!) {
         ? `<div class="card"><div class="list">${shown.map((iss) => {
             const sub = [`<span class="repo-chip">${esc(iss.repo)}#${iss.number}</span>`, iss.project_status ? `<span class="tag-soft${iss.project_blocked ? " orange" : " blue"}">${esc(iss.project_status)}</span>` : "", ...(iss.task_ids || []).map((id) => `<span class="tag-soft blue mono">${esc(id)}</span>`), `<span>提出：${esc(iss.author)}</span>`].filter(Boolean).join("");
             const assignee = iss.assignees.length ? iss.assignees.map(whoBtn).join("、") : '<span class="orange-txt">未认领</span>';
-            return `<div class="list-row padded"><span class="dot ${iss.assignees.length ? "green" : "orange"}"></span><div class="row-main"><div class="row-title">${extLink(iss.url, esc(iss.title))}</div><div class="row-sub">${sub}</div></div><div class="row-end">${assignee}<span>${ago(iss.updated_at)}</span></div></div>`;
+            return `<div class="list-row padded"><span class="dot ${iss.assignees.length ? "green" : "orange"}"></span><div class="row-main"><div class="row-title">${extLink(iss.url, esc(iss.title))}</div><div class="row-sub">${sub}${createButton("issue", iss)}</div></div><div class="row-end">${assignee}<span>${ago(iss.updated_at)}</span></div></div>`;
           }).join("")}</div></div>${more}`
         : '<div class="empty"><strong>没有匹配的开放 Issue</strong></div>';
     }
@@ -2544,6 +2561,24 @@ query($org: String!) {
   }
 
   function bindDynamicEvents() {
+    document.querySelectorAll("[data-create-from]").forEach(btn => {
+      btn.onclick = () => {
+        if ($("tf-submit").disabled) return;
+        const ref = parseTaskRefStr(btn.dataset.createFrom);
+        if (!ref) return;
+        const items = ref.kind === "pr" ? state.data.prs : state.data.issues;
+        const source = items.find(item => item.repo === ref.repo && item.number === ref.number);
+        if (!source) return;
+        const dirty = ["subject", "repos", "refs", "priority", "blockers", "desc"].some(key => $("tf-" + key).value.trim());
+        if (dirty && !window.confirm("将此引用追加到已有任务草稿？取消可保留原草稿。")) return;
+        const draft = appendTaskSource({
+          subject: $("tf-subject").value, repos: $("tf-repos").value, refs: $("tf-refs").value
+        }, ref.kind, source);
+        for (const [key, value] of Object.entries(draft)) $("tf-" + key).value = value;
+        openModal("task-modal");
+        $("tf-subject").focus();
+      };
+    });
     document.querySelectorAll("[data-inbox-task]").forEach(btn => {
       btn.onclick = () => {
         state.taskFilter = "active";
