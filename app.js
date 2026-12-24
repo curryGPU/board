@@ -2000,7 +2000,32 @@ query($org: String!) {
       attention: ["waiting", "review", "failed", "handoff"].includes(a.state) };
   }
 
+  function boardChanges(before, after) {
+    if (!before || ["org","viewer_login","config_repo","config_branch"].some(k=>before[k]!==after[k])) return [];
+    function snapshots(d) {
+      const map = new Map();
+      for (const t of d.task_board?.tasks || []) {
+        map.set("task/"+t.id, [t.id+" "+t.subject, [t.effective_status,t.owner,t.raw?.help,
+          t.raw?.helpers,t.raw?.agent?.state,t.raw?.agent?.message,t.updated_at]]);
+      }
+      for (const [kind,rows] of [["pr",d.prs],["issue",d.issues]]) {
+        for (const x of rows || []) map.set(kind+"/"+x.repo+"/"+x.number,
+          [x.repo+"#"+x.number+" "+x.title,[x.ci_state,x.review_decision,x.reviewers,x.assignees,x.updated_at]]);
+      }
+      return map;
+    }
+    const old=snapshots(before);
+    const changes=[];
+    for (const [id,record] of snapshots(after)) {
+      if (JSON.stringify(old.get(id))!==JSON.stringify(record)) {
+        changes.push({id,title:record[0],label:old.has(id)?"有更新":"新出现"});
+      }
+    }
+    return changes;
+  }
+
   const exported = {
+    boardChanges,
     agentReport,
     fileOverlap, OVERLAP_QUERY,
     appendTaskSource,
@@ -2231,6 +2256,7 @@ query($org: String!) {
   }
 
   function showAuthView(errorMsg) {
+    notifyChanges(null,null);
     $("commands").close();
     $("drawer").close();
     closeModal("settings-modal");
@@ -2851,7 +2877,8 @@ query($org: String!) {
           if (ap && !$("auth-sec").hidden) { ap.textContent = msg; ap.hidden = false; }
         },
       });
-      const initial = !state.data;
+      const previous = state.data;
+      const initial = !previous;
       state.data = board;
       state.lastRefreshOkAt = Date.now();
       state.pendingDeferredRefresh = false;
@@ -2859,6 +2886,7 @@ query($org: String!) {
       saveSettings(state.settings);
       showBoardView();
       render();
+      notifyChanges(previous,board);
       if (initial) linkedDetail();
       else if ($("drawer").open) showDetail(trail.at(-1),false);
       if (isManual) showToast(`已同步 · ${((Date.now() - t0) / 1000).toFixed(1)}s`, false);
@@ -3061,6 +3089,50 @@ query($org: String!) {
       if (Object.hasOwn(actions,key)) actions[key][1]();
     });
     $("logout-btn").addEventListener("click",()=>{ recent=[]; results=[]; list.replaceChildren(); });
+  }
+
+  let notices=[];
+  function notifyChanges(before, after) {
+    const btn=$("updates-btn");
+    btn.hidden=!after;
+    if (!after || !before || before.org!==after.org || before.viewer_login!==after.viewer_login ||
+        before.config_repo!==after.config_repo || before.config_branch!==after.config_branch) {
+      notices=[];
+      $("updates").close();
+      $("notice-list").replaceChildren();
+    }
+    const changes=after ? boardChanges(before,after) : [];
+    const now=new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
+    notices=[...changes.map(x=>({...x,now,read:false})),...notices].slice(0,60);
+    const unread=notices.filter(x=>!x.read).length;
+    btn.dataset.count=unread ? String(unread) : "";
+    btn.setAttribute("aria-label","通知 · "+unread+" 条未读");
+    function draw() {
+      const ids=new Set(catalog(state.data).map(x=>x.id));
+      $("notice-list").innerHTML=notices.map((x,i)=>
+        `<button class="cmd-row" data-notice="${i}" ${ids.has(x.id)?"":"disabled"}><span>${x.read?"":"● "}${esc(x.title)}</span>
+          <small>${x.label} · ${esc(x.now)}</small></button>`).join("") || "<p>本次打开后暂无变化</p>";
+    }
+    if ($("updates").open) draw();
+    btn.onclick=()=>{ draw(); $("updates").showModal(); };
+    $("notice-list").onclick=e=>{
+      const row=e.target.closest("[data-notice]");
+      if (!row) return;
+      const item=notices[Number(row.dataset.notice)];
+      item.read=true;
+      $("updates").close();
+      notifyChanges(state.data,state.data);
+      showDetail(item.id);
+    };
+    $("mark-all").onclick=()=>{
+      notices.forEach(x=>x.read=true);
+      notifyChanges(state.data,state.data);
+    };
+    if (!changes.length) return;
+    const ids=new Set(changes.map(x=>x.id));
+    document.querySelectorAll("[data-detail]").forEach(el=>{
+      if (ids.has(el.dataset.detail)) el.closest(".list-row")?.classList.add("changed");
+    });
   }
 
   function boot() {
