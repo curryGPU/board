@@ -5,263 +5,265 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>内部协同看板</title>
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#2747B0">
-<link rel="stylesheet" href="./kit.css">
-<style>
-/* Calm 4-tab layout — strictly 2 semantic accents: --accent (active/PR/task) and --warn (collision/blocked/train) */
-.wrap { max-width: 72rem; }
-.mono { font-family: var(--mono); font-size: 12px; }
-.dim { color: var(--ink-3); }
-.acc-txt { color: var(--accent); font-weight: 600; }
-.warn-txt { color: var(--warn); font-weight: 600; }
-.nowrap { white-space: nowrap; }
-[hidden] { display: none !important; }
-
-/* Header: minimal single row */
-.top { align-items: center; gap: 6px 14px; padding: 18px 0 14px; border-bottom: 1px solid var(--line); }
-.top h1 { font-size: 20px; letter-spacing: -0.01em; }
-.top .sub { font-size: 12.5px; color: var(--ink-3); }
-.top-acts { margin-left: auto; display: flex; align-items: center; gap: 6px; }
-.btn { font: 500 12.5px var(--sans); padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); cursor: pointer; white-space: nowrap; }
-.btn:hover { border-color: var(--accent); color: var(--accent); }
-.btn:disabled { opacity: .55; cursor: default; }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
-.btn.primary:hover { filter: brightness(1.06); color: var(--surface); }
-.btn.danger { color: var(--warn); }
-.btn.danger:hover { border-color: var(--warn); }
-.btn.sm { font-size: 11.5px; padding: 2px 8px; }
-.toast { font-size: 12px; color: var(--accent); margin-right: 4px; }
-.toast.err { color: var(--warn); }
-
-/* 4-Tab underline bar */
-.tab-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; border-bottom: 1px solid var(--line); margin-top: 2px; }
-.tabs { display: flex; align-items: center; gap: 4px; overflow-x: auto; }
-.tab { position: relative; border: 0; background: transparent; padding: 11px 12px; font: 500 13.5px var(--sans); color: var(--ink-2); cursor: pointer; white-space: nowrap; border-bottom: 2px solid transparent; margin-bottom: -1px; }
-.tab:hover { color: var(--ink); }
-.tab.on { color: var(--ink); font-weight: 700; border-bottom-color: var(--accent); }
-.tab .cnt { margin-left: 5px; font: 500 11.5px var(--mono); color: var(--ink-3); }
-.tab.on .cnt { color: var(--accent); }
-.tab-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; padding: 6px 0; }
-.search { width: 220px; font: 12.5px var(--sans); padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
-.search:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-.who-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 600 12px var(--sans); white-space: nowrap; }
-.who-chip button { border: 0; background: transparent; color: var(--accent); font: 700 13px var(--sans); padding: 0; cursor: pointer; line-height: 1; }
-.who-link { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; text-align: left; }
-.who-link:hover, .who-link.active { color: var(--accent); }
-.who-link.active { font-weight: 700; }
-
-/* Panels */
-.panel { margin-top: 18px; }
-.card { padding: 14px 16px; }
-.card h3 { font-size: 13.5px; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
-.card h3 small { font-weight: 400; color: var(--ink-3); font-size: 12px; }
-.wall { gap: 14px; }
-.sec-gap { margin-top: 20px; }
-
-/* Tab 1: slim collision strip */
-.collision-strip { background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--r); padding: 10px 14px; margin-bottom: 16px; }
-.collision-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; color: var(--ink-2); }
-.collision-head .lbl { color: var(--warn); font-weight: 600; white-space: nowrap; }
-.c-chip { font: 500 12px var(--mono); padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
-.c-chip:hover { border-color: var(--warn); color: var(--warn); }
-.c-chip.on { background: color-mix(in srgb, var(--warn) 14%, transparent); border-color: var(--warn); color: var(--warn); font-weight: 600; }
-.c-chip span { color: var(--ink-3); font-family: var(--sans); font-size: 11.5px; margin-left: 2px; }
-.c-chip.on span { color: var(--warn); }
-.collision-detail { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
-
-/* Tab 1: calm person cards */
-.person-card h3 { margin: 0; font-size: 15px; display: flex; align-items: baseline; gap: 8px; }
-.person-card h3 .age { margin-left: auto; font: 400 12px var(--sans); color: var(--ink-3); white-space: nowrap; }
-.person-sub { margin: 2px 0 12px; font-size: 12.5px; color: var(--ink-3); }
-.ws-list { list-style: none; margin: 0; padding: 0; }
-.ws-row { display: grid; grid-template-columns: minmax(76px, 96px) minmax(0, 1fr) auto; gap: 8px 10px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
-.ws-row:first-child { border-top: 0; padding-top: 2px; }
-.ws-repo { font: 500 12px var(--mono); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws-main { min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; }
-.ws-main a, .ws-main .ws-txt { color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.ws-main a:hover { color: var(--accent); text-decoration: underline; }
-.ws-kind { flex: none; font: 600 11.5px var(--sans); white-space: nowrap; }
-.ws-kind.acc { color: var(--accent); }
-.ws-kind.warn { color: var(--warn); }
-.ws-kind.muted { color: var(--ink-3); font-weight: 500; }
-.ws-age { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
-.ws-more-link { border: 0; background: transparent; padding: 0; font: 500 12px var(--sans); color: var(--accent); cursor: pointer; flex: none; }
-.ws-more-link:hover { text-decoration: underline; }
-.person-card details.fold { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
-.person-card details.fold > summary { font-weight: 500; color: var(--ink-3); }
-.branch-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 12px; color: var(--ink-2); }
-.branch-list li { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
-.branch-list a { color: var(--ink-2); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.branch-list a:hover { color: var(--accent); text-decoration: underline; }
-
-/* Subbars & filters */
-.subbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 12px; }
-.seg-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.pill { font: 500 12px var(--sans); padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); cursor: pointer; white-space: nowrap; }
-.pill:hover { border-color: var(--accent); color: var(--accent); }
-.pill.on { background: var(--accent); border-color: var(--accent); color: var(--surface); font-weight: 600; }
-.pill.warn.on { background: var(--warn); border-color: var(--warn); color: var(--surface); }
-.pill .cnt { font: 400 11px var(--mono); opacity: .82; margin-left: 3px; }
-.sel { font: 12.5px var(--sans); padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
-.subbar .r { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-
-/* Tables */
-table.t td { padding: 8px 10px; vertical-align: top; }
-table.t th { padding: 5px 10px 7px; }
-table.t td:first-child, table.t th:first-child { padding-left: 0; }
-.t .title-cell { min-width: 220px; max-width: 480px; }
-.t .title-cell a { color: var(--ink); text-decoration: none; font-weight: 500; }
-.t .title-cell a:hover { color: var(--accent); text-decoration: underline; }
-.t .subline { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 460px; }
-.t .repo-cell { white-space: nowrap; }
-.t .repo-cell a { font: 600 12.5px var(--mono); color: var(--ink); text-decoration: none; }
-.t .repo-cell a:hover { color: var(--accent); text-decoration: underline; }
-.t .mark { font: 500 11.5px var(--sans); margin-left: 6px; white-space: nowrap; }
-.t .mark.warn { color: var(--warn); }
-.t .mark.acc { color: var(--accent); }
-.t .mark.muted { color: var(--ink-3); }
-.empty { padding: 18px 16px; background: var(--surface); border: 1px dashed var(--line); border-radius: var(--r); color: var(--ink-3); font-size: 13px; }
-.inline-link { color: var(--accent); text-decoration: none; font-size: 12px; margin-right: 8px; }
-.inline-link:hover { text-decoration: underline; }
-
-/* Shared Tasks DAG & form */
-.dag-wrap { margin-bottom: 12px; overflow-x: auto; }
-.dag-wrap svg.dg { max-width: none; }
-.dag-node { cursor: pointer; }
-.dag-node:hover .box { stroke: var(--accent); stroke-width: 2; }
-tr.hl-task { background: var(--accent-soft); }
-.task-form { margin-bottom: 12px; }
-.tf-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
-.tf-grid label { display: grid; gap: 3px; font-size: 12px; color: var(--ink-2); font-weight: 600; }
-.tf-grid input, .tf-grid select { font: 12.5px var(--sans); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font-weight: 400; }
-.tf-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
-.tf-acts code, .fold-hint code { font: 11.5px var(--mono); padding: 0 4px; background: var(--sunk); border-radius: 3px; color: var(--ink); }
-.fold-hint { margin-top: 14px; font-size: 12.5px; color: var(--ink-3); }
-.fold-hint > summary { cursor: pointer; width: fit-content; }
-.fold-hint p { margin: 8px 0 0; }
-.repo-group { margin-bottom: 14px; }
-.repo-group:last-child { margin-bottom: 0; }
-
-/* Auth / Settings card */
-.auth-wrap { max-width: 580px; margin: 28px auto 0; }
-.auth-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 20px 22px; }
-.auth-card h2 { margin: 0 0 6px; font-size: 17px; }
-.auth-lead { margin: 0 0 16px; font-size: 13px; color: var(--ink-2); line-height: 1.6; }
-.field { display: grid; gap: 4px; margin-bottom: 12px; }
-.field label { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
-.field input[type="text"], .field input[type="password"] { width: 100%; font: 13px var(--mono); padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
-.field input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-.field small { font-size: 11.5px; color: var(--ink-3); line-height: 1.5; }
-.field small code { font: 11.5px var(--mono); padding: 0 4px; background: var(--sunk); border-radius: 3px; color: var(--ink); }
-.checks { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 10px 0 14px; font-size: 12.5px; color: var(--ink-2); }
-.checks label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
-.auth-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.auth-err { margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn); font-size: 12.5px; }
-.auth-prog { margin-left: auto; font-size: 12px; color: var(--accent); }
-.auth-meta { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
-.auth-note { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--ink-3); line-height: 1.6; }
-.auth-note code { font: 11.5px var(--mono); padding: 0 4px; background: var(--sunk); border-radius: 3px; color: var(--ink); }
-
-@media (max-width: 760px) {
-  .tab-tools { margin-left: 0; width: 100%; }
-  .search { flex: 1 1 auto; width: auto; }
-  .ws-row { grid-template-columns: minmax(64px, 82px) minmax(0, 1fr) auto; }
-  .tf-grid { grid-template-columns: minmax(0, 1fr); }
-}
-</style>
+<meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="./style.css">
 </head>
 <body>
-<div class="wrap">
-<header>
-  <div class="top">
-    <h1 id="page-title">内部协同看板</h1>
-    <span class="sub" id="sub">纯前端直连 GitHub API · 公开页面零私有数据</span>
-    <div class="top-acts">
-      <span class="toast" id="toast" hidden></span>
-      <button type="button" class="btn" id="refresh-btn" hidden>↻ 刷新</button>
-      <button type="button" class="btn" id="theme-btn">深色</button>
-      <button type="button" class="btn" id="settings-btn" hidden>⚙ 设置</button>
+
+<div class="toast" id="toast" hidden></div>
+
+<header class="nav-bar" id="nav-bar">
+  <div class="nav-inner">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+        </svg>
+      </div>
+      <span class="brand-name" id="brand-name">协同看板</span>
     </div>
-  </div>
-  <div class="tab-bar" id="tab-bar" hidden>
-    <nav class="tabs" role="tablist" aria-label="看板视图">
-      <button type="button" class="tab on" role="tab" data-tab="people">谁在推进<span class="cnt" id="cnt-people"></span></button>
-      <button type="button" class="tab" role="tab" data-tab="tasks">跨仓任务<span class="cnt" id="cnt-tasks"></span></button>
-      <button type="button" class="tab" role="tab" data-tab="queue">PR &amp; Issue<span class="cnt" id="cnt-queue"></span></button>
-      <button type="button" class="tab" role="tab" data-tab="repos">仓库总览<span class="cnt" id="cnt-repos"></span></button>
-    </nav>
-    <div class="tab-tools">
+
+    <div class="nav-center" id="nav-tabs-wrap" hidden>
+      <nav class="segmented" role="tablist" aria-label="看板视图">
+        <button type="button" class="seg-btn on" role="tab" data-tab="people">谁在推进<span class="cnt" id="cnt-people"></span></button>
+        <button type="button" class="seg-btn" role="tab" data-tab="tasks">跨仓任务<span class="cnt" id="cnt-tasks"></span></button>
+        <button type="button" class="seg-btn" role="tab" data-tab="queue">PR &amp; Issue<span class="cnt" id="cnt-queue"></span></button>
+        <button type="button" class="seg-btn" role="tab" data-tab="repos">仓库<span class="cnt" id="cnt-repos"></span></button>
+      </nav>
+    </div>
+
+    <div class="nav-right">
       <span id="who-wrap" hidden></span>
-      <input class="search" id="search" type="search" placeholder="搜索人、仓或标题…" autocomplete="off">
+      <div class="search-box" id="search-wrap" hidden>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+        </svg>
+        <input id="search" type="search" placeholder="搜索" autocomplete="off" aria-label="搜索人、仓或标题">
+      </div>
+      <button type="button" class="icon-btn" id="refresh-btn" title="刷新数据" aria-label="刷新数据" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"></path><polyline points="21 3 21 9 15 9"></polyline>
+        </svg>
+      </button>
+      <button type="button" class="icon-btn" id="theme-btn" title="切换外观" aria-label="切换外观"></button>
+      <button type="button" class="icon-btn" id="settings-btn" title="连接设置" aria-label="连接设置" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"></path>
+        </svg>
+      </button>
     </div>
   </div>
 </header>
 
-<section class="auth-wrap" id="auth-sec">
+<section class="auth-screen" id="auth-sec">
   <div class="auth-card">
-    <h2>连接 GitHub 组织（仅内部成员可见）</h2>
-    <p class="auth-lead">本页面是<strong>零私有数据的静态空壳</strong>。你的 Token 仅保存在当前浏览器本地，由浏览器直连 <code>https://api.github.com/graphql</code> 实时拉取数据，不经过任何中转服务器。</p>
-    <div class="auth-err" id="auth-err" hidden></div>
+    <div class="auth-hero">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+        </svg>
+      </div>
+      <h1>连接 GitHub 组织</h1>
+      <p>零数据静态空壳。你的 Token 仅保存在当前浏览器，直连 <code>api.github.com</code> 实时聚合，仅内部成员可见。</p>
+    </div>
+    <div class="err-banner" id="auth-err" hidden></div>
     <form id="auth-form" autocomplete="off">
-      <div class="field">
-        <label for="in-org">GitHub 组织</label>
-        <input id="in-org" type="text" placeholder="curryGPU" required>
+      <div class="field-group">
+        <div class="field-row">
+          <label for="in-org">组织</label>
+          <input id="in-org" class="mono-in" type="text" placeholder="curryGPU" required>
+        </div>
+        <div class="field-row">
+          <label for="in-config">私有配置</label>
+          <input id="in-config" class="mono-in" type="text" placeholder="curryBoard:main:board.config.json">
+        </div>
+        <div class="field-row">
+          <label for="in-token">Token</label>
+          <input id="in-token" class="mono-in" type="password" placeholder="ghp_... 或 github_pat_..." required>
+        </div>
       </div>
-      <div class="field">
-        <label for="in-config">私有配置文件（可选）</label>
-        <input id="in-config" type="text" placeholder="curryBoard:main:board.config.json">
-        <small>格式 <code>仓库名:分支:路径</code>。留空或无权读取时自动退回通用分组模式。</small>
+      <p class="field-hint">
+        <a href="https://github.com/settings/tokens/new?scopes=repo,read:org,read:project&amp;description=GitHub-Org-Board-ReadOnly" target="_blank" rel="noopener noreferrer">一键创建 Classic PAT（repo / read:org / read:project）</a>
+        · 已登录 gh CLI 可复制 <code>gh auth token</code>。仅占免费 GraphQL 限额，不消耗 CI 额度。
+      </p>
+      <div class="field-group">
+        <div class="switch-row">
+          <span>仅本次会话保存（关闭标签页清除）</span>
+          <label class="switch"><input type="checkbox" id="in-session"><span class="slider"></span></label>
+        </div>
+        <div class="switch-row">
+          <span>每 5 分钟自动刷新</span>
+          <label class="switch"><input type="checkbox" id="in-autorefresh" checked><span class="slider"></span></label>
+        </div>
       </div>
-      <div class="field">
-        <label for="in-token">GitHub Personal Access Token</label>
-        <input id="in-token" type="password" placeholder="ghp_... 或 github_pat_..." required>
-        <small>
-          <a href="https://github.com/settings/tokens/new?scopes=repo,read:org,read:project&amp;description=GitHub-Org-Board-ReadOnly" target="_blank" rel="noopener noreferrer">一键创建 Classic PAT（勾选 repo / read:org / read:project）</a>
-          · 只读权限即可浏览；若对私有配置仓有写权限，也可在「跨仓任务」页新建/认领/完成任务。本地已登录 gh CLI 可复制 <code>gh auth token</code>。
-        </small>
-      </div>
-      <div class="checks">
-        <label><input type="checkbox" id="in-session"> 仅本次会话保存（关闭标签页清除）</label>
-        <label><input type="checkbox" id="in-autorefresh" checked> 自动每 5 分钟刷新</label>
-      </div>
-      <div class="auth-acts">
-        <button type="submit" class="btn primary" id="auth-submit">连接并加载看板</button>
-        <button type="button" class="btn" id="back-to-board-btn" hidden>返回看板</button>
-        <button type="button" class="btn danger" id="auth-clear-btn">退出并清除 Token</button>
-        <span class="auth-prog" id="auth-progress" hidden></span>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:16px">
+        <button type="submit" class="pill-btn primary" id="auth-submit" style="justify-content:center;padding:10px 16px;font-size:14px">连接并打开看板</button>
+        <div id="auth-progress" class="dim" style="text-align:center;font-size:12px" hidden></div>
       </div>
     </form>
-    <div class="auth-meta" id="settings-meta" hidden></div>
-    <div class="auth-note">
-      <strong>安全说明：</strong>非组织成员访问本网址只能看到此登录框，无法读取任何仓库名、分支、PR 或 Issue。仅占用 GitHub 免费 GraphQL API 限额（5,000 points/小时/人），<strong>不消耗 Actions CI 额度</strong>。
-    </div>
   </div>
 </section>
 
-<main id="board-root" hidden>
-  <section class="panel" id="panel-people">
+<main class="container" id="board-root" hidden>
+  <!-- Tab 1: 谁在推进 -->
+  <section id="panel-people">
+    <div class="view-head">
+      <h1>谁在推进</h1>
+      <div class="view-meta" id="people-meta"></div>
+    </div>
     <div id="collision-strip" hidden></div>
     <div id="people-body"></div>
   </section>
 
-  <section class="panel" id="panel-tasks" hidden>
-    <div class="subbar" id="task-filters"></div>
+  <!-- Tab 2: 跨仓任务 -->
+  <section id="panel-tasks" hidden>
+    <div class="view-head">
+      <h1>跨仓任务</h1>
+      <div class="view-meta">
+        <button type="button" class="pill-btn primary" id="open-task-modal" hidden>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+          新建任务
+        </button>
+      </div>
+    </div>
+    <div class="view-controls" id="task-controls"></div>
     <div id="tasks-body"></div>
-    <div class="sec-gap" id="projects-wrap"></div>
+    <div id="projects-wrap"></div>
   </section>
 
-  <section class="panel" id="panel-queue" hidden>
-    <div id="prs-body"></div>
-    <div class="sec-gap" id="trains-body"></div>
-    <div class="sec-gap" id="issues-wrap"></div>
+  <!-- Tab 3: PR & Issue (focused sub-segmented view) -->
+  <section id="panel-queue" hidden>
+    <div class="view-head">
+      <h1>PR &amp; Issue</h1>
+      <div class="view-meta" id="queue-meta"></div>
+    </div>
+    <div class="view-controls" id="queue-controls"></div>
+    <div id="queue-body"></div>
   </section>
 
-  <section class="panel" id="panel-repos" hidden>
-    <div class="subbar" id="track-pills"></div>
+  <!-- Tab 4: 仓库 -->
+  <section id="panel-repos" hidden>
+    <div class="view-head">
+      <h1>仓库</h1>
+      <div class="view-meta" id="repos-meta"></div>
+    </div>
+    <div class="view-controls" id="track-pills"></div>
     <div id="repos-body"></div>
   </section>
 </main>
+
+<!-- Settings Modal Sheet -->
+<div class="sheet-backdrop" id="settings-modal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="sheet-head">
+      <h2 id="settings-title">连接与偏好设置</h2>
+      <button type="button" class="icon-btn" data-close-modal="settings-modal" aria-label="关闭">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+    <div class="sheet-body">
+      <div id="settings-status-card"></div>
+      <div class="err-banner" id="settings-err" hidden></div>
+      <form id="settings-form" autocomplete="off">
+        <div class="field-group">
+          <div class="field-row">
+            <label for="st-org">组织</label>
+            <input id="st-org" class="mono-in" type="text" required>
+          </div>
+          <div class="field-row">
+            <label for="st-config">私有配置</label>
+            <input id="st-config" class="mono-in" type="text" placeholder="repo:main:board.config.json">
+          </div>
+          <div class="field-row">
+            <label for="st-token">Token</label>
+            <input id="st-token" class="mono-in" type="password" placeholder="留空保持当前 Token">
+          </div>
+        </div>
+        <div class="field-group">
+          <div class="switch-row">
+            <span>仅本次会话保存</span>
+            <label class="switch"><input type="checkbox" id="st-session"><span class="slider"></span></label>
+          </div>
+          <div class="switch-row">
+            <span>每 5 分钟自动刷新（后台暂停）</span>
+            <label class="switch"><input type="checkbox" id="st-autorefresh"><span class="slider"></span></label>
+          </div>
+        </div>
+        <div class="sheet-foot">
+          <button type="button" class="pill-btn danger" id="logout-btn">退出并清除 Token</button>
+          <div style="display:flex;gap:8px">
+            <button type="button" class="pill-btn" data-close-modal="settings-modal">取消</button>
+            <button type="submit" class="pill-btn primary" id="settings-save">保存并刷新</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
 </div>
+
+<!-- Create Task Modal Sheet -->
+<div class="sheet-backdrop" id="task-modal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="task-modal-title">
+    <div class="sheet-head">
+      <h2 id="task-modal-title">新建跨仓任务</h2>
+      <button type="button" class="icon-btn" data-close-modal="task-modal" aria-label="关闭">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+    <div class="sheet-body">
+      <form id="task-create-form" autocomplete="off">
+        <div class="field-group">
+          <div class="field-row">
+            <label for="tf-subject">标题 *</label>
+            <input id="tf-subject" type="text" placeholder="简明描述跨仓目标" required>
+          </div>
+          <div class="field-row">
+            <label for="tf-repos">涉及仓库</label>
+            <input id="tf-repos" class="mono-in" type="text" placeholder="repo-a,repo-b">
+          </div>
+          <div class="field-row">
+            <label for="tf-priority">优先级</label>
+            <select id="tf-priority">
+              <option value="">默认</option>
+              <option value="P0">P0（最高）</option>
+              <option value="P1">P1（高）</option>
+              <option value="P2">P2（普通）</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <label for="tf-blockers">前置依赖</label>
+            <input id="tf-blockers" class="mono-in" type="text" placeholder="T-001">
+          </div>
+          <div class="field-row">
+            <label for="tf-refs">关联引用</label>
+            <input id="tf-refs" class="mono-in" type="text" placeholder="pr:repo#12,issue:repo#5">
+          </div>
+          <div class="field-row">
+            <label for="tf-desc">补充说明</label>
+            <input id="tf-desc" type="text" placeholder="验收标准或风险（可选）">
+          </div>
+        </div>
+        <p class="field-hint" id="task-modal-hint">将提交至私有配置仓的 <code>tasks/T-NNN.json</code>。</p>
+        <div class="sheet-foot">
+          <span></span>
+          <div style="display:flex;gap:8px">
+            <button type="button" class="pill-btn" data-close-modal="task-modal">取消</button>
+            <button type="submit" class="pill-btn primary" id="tf-submit">创建任务</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
 <script src="./app.js"></script>
 </body>
 </html>

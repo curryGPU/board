@@ -1836,7 +1836,7 @@ query($org: String!) {
     module.exports = exported;
   }
 
-  // ---------- Browser UI Controller (Calm 4-Tab Redesign) ----------
+  // ---------- Browser UI Controller (Apple HIG Redesign) ----------
   if (typeof window === "undefined" || typeof document === "undefined") {
     return;
   }
@@ -1868,6 +1868,29 @@ query($org: String!) {
     return Math.round(s / 86400) + " 天前";
   };
 
+  const ICON_SUN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><circle cx="12" cy="12" r="4"></circle><line x1="12" y1="2" x2="12" y2="5"></line><line x1="12" y1="19" x2="12" y2="22"></line><line x1="4.93" y1="4.93" x2="7.05" y2="7.05"></line><line x1="16.95" y1="16.95" x2="19.07" y2="19.07"></line><line x1="2" y1="12" x2="5" y2="12"></line><line x1="19" y1="12" x2="22" y2="12"></line><line x1="4.93" y1="19.07" x2="7.05" y2="16.95"></line><line x1="16.95" y1="7.05" x2="19.07" y2="4.93"></line></svg>';
+  const ICON_MOON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
+  const ICON_ALERT = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>';
+  const ICON_X = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+
+  const AVATAR_PALETTE = [
+    ["#007AFF", "rgba(0, 122, 255, 0.14)"],
+    ["#5856D6", "rgba(88, 86, 214, 0.14)"],
+    ["#34C759", "rgba(52, 199, 89, 0.16)"],
+    ["#FF9500", "rgba(255, 149, 0, 0.16)"],
+    ["#AF52DE", "rgba(175, 82, 222, 0.14)"],
+    ["#00C7BE", "rgba(0, 199, 190, 0.16)"],
+  ];
+  function avatarHtml(login) {
+    const s = String(login || "?").trim();
+    let hash = 0;
+    for (let i = 0; i < s.length; i += 1) hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
+    const [fg, bg] = AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
+    const parts = s.split(/[\s._-]+/).filter(Boolean);
+    const initials = (parts.length >= 2 ? parts[0][0] + parts[1][0] : s.slice(0, 2)).toUpperCase();
+    return `<div class="avatar" style="color:${fg};background:${bg}" aria-hidden="true">${esc(initials)}</div>`;
+  }
+
   const VALID_TABS = new Set(["people", "tasks", "queue", "repos"]);
   function initialTabFromHash() {
     const h = String(window.location.hash || "").replace(/^#/, "");
@@ -1884,13 +1907,7 @@ query($org: String!) {
 
   function loadSettings() {
     const q = readQueryDefaults();
-    const defaults = {
-      org: q.org,
-      configSpec: q.configSpec,
-      token: "",
-      sessionOnly: false,
-      autoRefresh: true,
-    };
+    const defaults = { org: q.org, configSpec: q.configSpec, token: "", sessionOnly: false, autoRefresh: true };
     try {
       const raw = window.sessionStorage.getItem(STORAGE_KEY) || window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaults;
@@ -1930,6 +1947,7 @@ query($org: String!) {
     settings: loadSettings(),
     data: null,
     tab: initialTabFromHash(),
+    queueSub: "prs",
     loading: false,
     pendingDeferredRefresh: false,
     lastRefreshOkAt: 0,
@@ -1939,21 +1957,20 @@ query($org: String!) {
     person: "",
     query: "",
     taskFilter: "active",
-    showTaskForm: false,
     taskBusy: "",
     highlightTaskId: "",
-    projectStatus: "__active__",
     issueMode: "unassigned",
     issueRepo: "",
     issueExpand: false,
   };
 
-  function syncThemeLabel() {
+  function syncThemeIcon() {
     const cur = document.documentElement.dataset.theme;
     const isDark =
       cur === "dark" ||
       (!cur && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    $("theme-btn").textContent = isDark ? "浅色" : "深色";
+    $("theme-btn").innerHTML = isDark ? ICON_SUN : ICON_MOON;
+    $("theme-btn").title = isDark ? "切换为浅色" : "切换为深色";
   }
 
   function initTheme() {
@@ -1961,16 +1978,14 @@ query($org: String!) {
       const saved = window.localStorage.getItem(THEME_KEY);
       if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
     } catch (_) {}
-    syncThemeLabel();
+    syncThemeIcon();
     $("theme-btn").onclick = () => {
       const cur = document.documentElement.dataset.theme;
       const sysDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
       const next = cur ? (cur === "dark" ? "light" : "dark") : sysDark ? "light" : "dark";
       document.documentElement.dataset.theme = next;
-      try {
-        window.localStorage.setItem(THEME_KEY, next);
-      } catch (_) {}
-      syncThemeLabel();
+      try { window.localStorage.setItem(THEME_KEY, next); } catch (_) {}
+      syncThemeIcon();
     };
   }
 
@@ -1980,38 +1995,62 @@ query($org: String!) {
     el.className = "toast" + (isErr ? " err" : "");
     el.hidden = false;
     clearTimeout(el._t);
-    el._t = setTimeout(() => {
-      el.hidden = true;
-    }, 4500);
+    el._t = setTimeout(() => { el.hidden = true; }, 3800);
   }
 
-  function updateHeaderSummary() {
+  function openModal(id) {
+    const el = $(id);
+    if (!el) return;
+    el.hidden = false;
+    if (id === "settings-modal") populateSettingsModal();
+    if (id === "task-modal") {
+      const hint = $("task-modal-hint");
+      if (hint && state.data) {
+        hint.innerHTML = `将提交至私有配置仓 <code>${esc(state.data.config_repo)}</code> 的 <code>${esc(state.data.tasks_dir || "tasks")}/T-NNN.json</code>。`;
+      }
+      setTimeout(() => { const f = $("tf-subject"); if (f) f.focus(); }, 40);
+    }
+  }
+  function closeModal(id) {
+    const el = $(id);
+    if (el) el.hidden = true;
+  }
+
+  function populateSettingsModal() {
+    $("st-org").value = state.settings.org || DEFAULT_CONFIG.org;
+    $("st-config").value = state.settings.configSpec || "";
+    $("st-token").value = "";
+    $("st-session").checked = Boolean(state.settings.sessionOnly);
+    $("st-autorefresh").checked = Boolean(state.settings.autoRefresh);
+    $("settings-err").hidden = true;
     const d = state.data;
-    if (!d) return;
-    $("page-title").textContent = d.title || `${d.org} 协同看板`;
-    document.title = d.title || `${d.org} 协同看板`;
-    const sub = $("sub");
-    sub.textContent = `${d.summary.people_count} 人活跃 · ${d.summary.repo_active} 仓有动态 · ${ago(d.generated_at)}更新`;
-    const rl = d.rate_limit;
-    const bits = [
-      d.viewer_login ? `当前登录：@${d.viewer_login}` : "",
-      d.config_loaded ? `配置：${d.config_source}` : "通用分组模式",
-      rl && Number.isFinite(rl.remaining) ? `GraphQL 剩余：${rl.remaining}/${rl.limit}` : "",
-      state.settings.autoRefresh ? "每 5 分钟自动刷新（后台暂停）" : "自动刷新已关闭",
-      state.lastError ? `上次刷新失败：${state.lastError}` : "",
-    ].filter(Boolean);
-    sub.title = bits.join(" · ");
+    if (d) {
+      const rl = d.rate_limit;
+      const pct = rl && rl.limit ? Math.max(2, Math.min(100, Math.round((rl.remaining / rl.limit) * 100))) : 100;
+      $("settings-status-card").innerHTML = `<div class="field-group" style="padding:12px 14px;margin-bottom:14px">
+        <div style="display:flex;justify-content:space-between;font-size:12.5px">
+          <span><b>@${esc(d.viewer_login || "-")}</b> · <span class="label-2">${d.config_loaded ? "私有配置已加载" : "通用分组模式"}</span></span>
+          <span class="mono label-2">${rl && Number.isFinite(rl.remaining) ? `${rl.remaining}/${rl.limit}` : ""}</span>
+        </div>
+        ${rl && Number.isFinite(rl.remaining) ? `<div class="quota-bar${rl.remaining < 500 ? " low" : ""}"><i style="width:${pct}%"></i></div>` : ""}
+        <div class="dim" style="font-size:11.5px;margin-top:6px">上次同步：${ago(d.generated_at)}${state.lastError ? ` · 上次刷新失败：${esc(state.lastError)}` : ""}</div>
+      </div>`;
+    } else {
+      $("settings-status-card").innerHTML = "";
+    }
   }
 
   function showAuthView(errorMsg) {
+    closeModal("settings-modal");
+    closeModal("task-modal");
     $("auth-sec").hidden = false;
     $("board-root").hidden = true;
-    $("tab-bar").hidden = true;
+    $("nav-tabs-wrap").hidden = true;
+    $("search-wrap").hidden = true;
     $("refresh-btn").hidden = true;
     $("settings-btn").hidden = true;
-    $("page-title").textContent = "内部协同看板";
-    $("sub").textContent = "纯前端直连 GitHub API · 公开页面零私有数据";
-    $("sub").title = "";
+    $("who-wrap").hidden = true;
+    $("brand-name").textContent = "协同看板";
 
     $("in-org").value = state.settings.org || DEFAULT_CONFIG.org;
     $("in-config").value = state.settings.configSpec !== undefined ? state.settings.configSpec : `${DEFAULT_CONFIG.config_repo}:${DEFAULT_CONFIG.config_path}`;
@@ -2027,28 +2066,13 @@ query($org: String!) {
       errBox.hidden = true;
       errBox.textContent = "";
     }
-
-    const meta = $("settings-meta");
-    if (state.data) {
-      const rl = state.data.rate_limit;
-      const items = [
-        state.data.viewer_login ? `身份：@${esc(state.data.viewer_login)}` : "",
-        state.data.config_loaded ? `私有配置：已加载` : `私有配置：未加载`,
-        rl && Number.isFinite(rl.remaining) ? `API 剩余：${rl.remaining}/${rl.limit}` : "",
-        state.data.generated_at ? `上次拉取：${ago(state.data.generated_at)}` : "",
-      ].filter(Boolean);
-      meta.innerHTML = items.map((x) => `<span>${x}</span>`).join("");
-      meta.hidden = !items.length;
-    } else {
-      meta.hidden = true;
-    }
-    $("back-to-board-btn").hidden = !state.data;
   }
 
   function showBoardView() {
     $("auth-sec").hidden = true;
     $("board-root").hidden = false;
-    $("tab-bar").hidden = false;
+    $("nav-tabs-wrap").hidden = false;
+    $("search-wrap").hidden = false;
     $("refresh-btn").hidden = false;
     $("settings-btn").hidden = false;
   }
@@ -2071,11 +2095,11 @@ query($org: String!) {
 
   const whoBtn = (login) => {
     const active = state.person && state.person.toLowerCase() === String(login).toLowerCase();
-    return `<button type="button" class="who-link${active ? " active" : ""}" data-person="${esc(login)}" title="按 ${esc(login)} 筛选">${esc(login)}</button>`;
+    return `<button type="button" class="who-btn${active ? " active" : ""}" data-person="${esc(login)}" title="按 ${esc(login)} 筛选">${esc(login)}</button>`;
   };
-  const matchQuery = (haystack) => {
+  const matchQuery = (hay) => {
     const q = state.query.trim().toLowerCase();
-    return !q || String(haystack || "").toLowerCase().includes(q);
+    return !q || String(hay || "").toLowerCase().includes(q);
   };
   const matchPerson = (login) => !state.person || String(login || "").toLowerCase() === state.person.toLowerCase();
 
@@ -2083,23 +2107,11 @@ query($org: String!) {
     const rows = [];
     const seenRepo = new Set();
 
-    // 1. Claimed in-progress shared tasks
     (person.tasks || []).forEach((t) => {
-      const repoLabel = (t.repos || []).join(", ") || "跨仓";
       (t.repos || []).forEach((r) => seenRepo.add(r));
-      rows.push({
-        kind: "task",
-        kindLabel: "任务",
-        kindCls: "acc",
-        repo: repoLabel,
-        text: `${t.id} ${t.subject}`,
-        url: "",
-        at: t.updated_at,
-        ts: t.updated_ts || 0,
-      });
+      rows.push({ kind: "task", dot: "blue", metaLabel: t.id, repo: (t.repos || []).join(", ") || "跨仓", text: t.subject, url: "", at: t.updated_at, ts: t.updated_ts || 0 });
     });
 
-    // 2. Open PRs grouped per repo (if > 3 in one repo, cap to 2 + overflow link)
     const prsByRepo = new Map();
     (person.prs || []).forEach((pr) => {
       if (!prsByRepo.has(pr.repo)) prsByRepo.set(pr.repo, []);
@@ -2111,33 +2123,13 @@ query($org: String!) {
       const take = list.length > 3 ? 2 : list.length;
       for (let i = 0; i < take; i += 1) {
         const pr = list[i];
-        rows.push({
-          kind: "pr",
-          kindLabel: pr.is_draft ? "草稿" : "PR",
-          kindCls: pr.is_draft ? "muted" : "acc",
-          repo,
-          text: `#${pr.number} ${pr.title}`,
-          url: pr.url,
-          at: pr.updated_at,
-          ts: pr.updated_ts || 0,
-        });
+        rows.push({ kind: "pr", dot: pr.is_draft ? "" : "blue", metaLabel: pr.is_draft ? `草稿 #${pr.number}` : `PR #${pr.number}`, repo, text: pr.title, url: pr.url, at: pr.updated_at, ts: pr.updated_ts || 0 });
       }
       if (list.length > 3) {
-        rows.push({
-          kind: "pr-more",
-          kindLabel: "PR",
-          kindCls: "acc",
-          repo,
-          text: `另有 ${list.length - 2} 个待合 PR`,
-          jumpTab: "queue",
-          jumpPerson: person.login,
-          at: list[2].updated_at,
-          ts: (list[2].updated_ts || 0) - 0.1,
-        });
+        rows.push({ kind: "pr-more", dot: "blue", metaLabel: "全部 PR", repo, text: `另有 ${list.length - 2} 个待合 PR`, jumpTab: "queue", jumpSub: "prs", jumpPerson: person.login, at: list[2].updated_at, ts: (list[2].updated_ts || 0) - 0.1 });
       }
     }
 
-    // 3. Waiting merge trains rolled up 1 line per repo
     const trainsByRepo = new Map();
     (person.trains || []).forEach((tr) => {
       (tr.repos || []).forEach((repo) => {
@@ -2148,68 +2140,31 @@ query($org: String!) {
     for (const [repo, list] of trainsByRepo.entries()) {
       seenRepo.add(repo);
       list.sort((a, b) => (b.updated_ts || 0) - (a.updated_ts || 0));
-      const top = list[0];
-      rows.push({
-        kind: "train",
-        kindLabel: `${list.length} 列车`,
-        kindCls: "warn",
-        repo,
-        text: top.headline || top.branch,
-        url: top.url,
-        at: top.updated_at,
-        ts: top.updated_ts || 0,
-      });
+      rows.push({ kind: "train", dot: "orange", metaLabel: `${list.length} 列车`, repo, text: list[0].headline || list[0].branch, url: list[0].url, at: list[0].updated_at, ts: list[0].updated_ts || 0 });
     }
 
-    // 4. Assigned open issues (1 line each if any)
     (person.assigned_issues || []).forEach((iss) => {
       seenRepo.add(iss.repo);
-      rows.push({
-        kind: "issue",
-        kindLabel: "Issue",
-        kindCls: "muted",
-        repo: iss.repo,
-        text: `#${iss.number} ${iss.title}`,
-        url: iss.url,
-        at: iss.updated_at,
-        ts: iss.updated_ts || 0,
-      });
+      rows.push({ kind: "issue", dot: "green", metaLabel: `Issue #${iss.number}`, repo: iss.repo, text: iss.title, url: iss.url, at: iss.updated_at, ts: iss.updated_ts || 0 });
     });
 
-    // 5. Recent direct main / release (1 line per repo; skip repos already shown unless it has a release tag)
     (person.recent_main || []).forEach((rm) => {
       if (seenRepo.has(rm.repo) && !rm.latest_release_tag) return;
       seenRepo.add(rm.repo);
-      rows.push({
-        kind: rm.latest_release_tag ? "release" : "main",
-        kindLabel: rm.latest_release_tag ? rm.latest_release_tag : `${rm.commits_7d} 提交`,
-        kindCls: rm.latest_release_tag ? "acc" : "muted",
-        repo: rm.repo,
-        text: rm.latest_headline || "主干推进",
-        url: rm.latest_release_url || rm.latest_url || rm.repo_url,
-        at: rm.latest_at,
-        ts: rm.latest_ts || 0,
-      });
+      rows.push({ kind: rm.latest_release_tag ? "release" : "main", dot: rm.latest_release_tag ? "green" : "", metaLabel: rm.latest_release_tag || `${rm.commits_7d} 提交`, repo: rm.repo, text: rm.latest_headline || "主干推进", url: rm.latest_release_url || rm.latest_url || rm.repo_url, at: rm.latest_at, ts: rm.latest_ts || 0 });
     });
 
-    rows.sort((a, b) => {
-      const rank = { task: 0, pr: 1, "pr-more": 1, train: 2, issue: 3, release: 4, main: 5 };
-      const ra = rank[a.kind] ?? 9;
-      const rb = rank[b.kind] ?? 9;
-      return ra - rb || (b.ts || 0) - (a.ts || 0);
-    });
+    const rank = { task: 0, pr: 1, "pr-more": 1, train: 2, issue: 3, release: 4, main: 5 };
+    rows.sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9) || (b.ts || 0) - (a.ts || 0));
     return rows;
   }
 
   // ---------- Tab 1: 谁在推进 ----------
 
   function renderPeopleTab(d) {
-    // 1. Slim collision strip: ONLY true multi-author overlaps (author_count >= 2)
-    const collisions = (d.hotspots || []).filter((h) => {
-      if (h.author_count < 2) return false;
-      if (state.person && !(h.participants || []).some((p) => matchPerson(p.login))) return false;
-      return matchQuery(`${h.repo} ${(h.participants || []).map((p) => p.login).join(" ")}`);
-    });
+    $("people-meta").textContent = `${d.summary.people_count} 人活跃 · ${d.summary.repo_active} 仓有动态 · ${ago(d.generated_at)}更新`;
+
+    const collisions = (d.hotspots || []).filter((h) => h.author_count >= 2 && (!state.person || (h.participants || []).some((p) => matchPerson(p.login))) && matchQuery(`${h.repo} ${(h.participants || []).map((p) => p.login).join(" ")}`));
     const strip = $("collision-strip");
     if (!collisions.length) {
       strip.hidden = true;
@@ -2217,86 +2172,57 @@ query($org: String!) {
     } else {
       strip.hidden = false;
       const activeHot = collisions.find((h) => h.repo === state.expandedHotspot);
-      const chips = collisions
-        .map((h) => `<button type="button" class="c-chip${activeHot && activeHot.repo === h.repo ? " on" : ""}" data-hotspot="${esc(h.repo)}">${esc(h.repo)}<span>${h.author_count}人</span></button>`)
-        .join("");
+      const chips = collisions.map((h) => `<button type="button" class="b-chip${activeHot && activeHot.repo === h.repo ? " on" : ""}" data-hotspot="${esc(h.repo)}">${esc(h.repo)}<span>${h.author_count}人</span></button>`).join("");
       let detail = "";
       if (activeHot) {
-        const rows = (activeHot.participants || [])
-          .map((p) => {
-            const summary = (p.items || [])
-              .slice(0, 2)
-              .map((it) => `${extLink(it.url, esc(it.label), "mono", it.title)}${it.title ? ` <span class="dim">${esc(it.title)}</span>` : ""}`)
-              .join(" · ");
-            const extra = p.total_items > 2 ? ` <span class="dim">等 ${p.total_items} 项</span>` : "";
-            return `<tr><td class="nowrap"><b>${whoBtn(p.login)}</b></td><td>${summary}${extra}</td><td class="n dim">${ago(p.items && p.items[0] ? p.items[0].at : "")}</td></tr>`;
-          })
-          .join("");
-        detail = `<div class="collision-detail scroll"><table class="t"><tbody>${rows}</tbody></table></div>`;
+        const rows = (activeHot.participants || []).map((p) => {
+          const items = (p.items || []).slice(0, 2).map((it) => `${extLink(it.url, esc(it.label), "mono", it.title)}${it.title ? ` <span class="dim">${esc(it.title)}</span>` : ""}`).join(" · ");
+          const more = p.total_items > 2 ? ` <span class="dim">等 ${p.total_items} 项</span>` : "";
+          return `<div class="list-row padded">${avatarHtml(p.login)}<div class="row-main"><div class="row-title">${whoBtn(p.login)}</div><div class="row-sub">${items}${more}</div></div><span class="row-end">${ago(p.items && p.items[0] ? p.items[0].at : "")}</span></div>`;
+        }).join("");
+        detail = `<div class="banner-detail"><div class="list">${rows}</div></div>`;
       }
-      strip.innerHTML = `<div class="collision-strip"><div class="collision-head"><span class="lbl">多人并行改动（${d.hotspot_hours}h）</span>${chips}<span class="dim" style="font-size:12px;margin-left:auto">${activeHot ? "再次点击收起" : "点击仓名展开"}</span></div>${detail}</div>`;
+      strip.innerHTML = `<div class="banner"><div class="banner-row"><span class="banner-icon">${ICON_ALERT}</span><span class="banner-title">多人并行（${d.hotspot_hours}h）</span>${chips}<span class="dim" style="font-size:12px;margin-left:auto">${activeHot ? "点仓名收起" : "点仓名查看"}</span></div>${detail}</div>`;
     }
 
-    // 2. Calm person cards
-    const list = (d.people || []).filter((p) => {
-      if (!matchPerson(p.login)) return false;
-      const hay = [
-        p.login,
-        ...(p.repos || []),
-        ...(p.tasks || []).map((t) => `${t.id} ${t.subject}`),
-        ...(p.prs || []).map((x) => `${x.repo} #${x.number} ${x.title}`),
-        ...(p.trains || []).map((x) => `${x.branch} ${x.headline}`),
-        ...(p.recent_main || []).map((x) => `${x.repo} ${x.latest_headline}`),
-      ].join(" ");
-      return matchQuery(hay);
-    });
+    const list = (d.people || []).filter((p) => matchPerson(p.login) && matchQuery([p.login, ...(p.repos || []), ...(p.tasks || []).map((t) => `${t.id} ${t.subject}`), ...(p.prs || []).map((x) => `${x.repo} #${x.number} ${x.title}`), ...(p.trains || []).map((x) => `${x.branch} ${x.headline}`), ...(p.recent_main || []).map((x) => `${x.repo} ${x.latest_headline}`)].join(" ")));
     if (!list.length) {
-      $("people-body").innerHTML = '<div class="empty">当前筛选条件下没有活跃成员。</div>';
+      $("people-body").innerHTML = '<div class="empty"><strong>没有匹配成员</strong>调整搜索词或清除筛选后再试。</div>';
       return;
     }
 
     const cards = list.map((p) => {
       const c = p.counts || {};
-      const subBits = [
-        c.tasks ? `${c.tasks} 任务` : "",
-        c.prs ? `${c.prs} PR` : "",
-        c.trains ? `${c.trains} 列车` : "",
-        c.assigned_issues ? `${c.assigned_issues} Issue` : "",
-        p.repos && p.repos.length ? `${p.repos.length} 仓活跃` : "",
-      ].filter(Boolean).join(" · ");
-
-      const workstreams = buildPersonWorkstreams(p);
-      const headRows = workstreams.slice(0, 5);
-      const tailRows = workstreams.slice(5);
+      const subBits = [c.tasks ? `${c.tasks} 任务` : "", c.prs ? `${c.prs} PR` : "", c.trains ? `${c.trains} 列车` : "", c.assigned_issues ? `${c.assigned_issues} Issue` : "", p.repos && p.repos.length ? `${p.repos.length} 仓活跃` : ""].filter(Boolean).join(" · ");
+      const ws = buildPersonWorkstreams(p);
+      const headRows = ws.slice(0, 5);
+      const tailRows = ws.slice(5);
       const branches = p.branches || [];
 
-      const renderWs = (ws) => {
-        const inner = ws.jumpTab
-          ? `<button type="button" class="ws-more-link" data-jump-tab="${esc(ws.jumpTab)}" data-jump-person="${esc(ws.jumpPerson || "")}">${esc(ws.text)}</button>`
-          : ws.url
-          ? extLink(ws.url, esc(ws.text), "", ws.text)
-          : `<span class="ws-txt" title="${esc(ws.text)}">${esc(ws.text)}</span>`;
-        return `<li class="ws-row"><span class="ws-repo" title="${esc(ws.repo)}">${esc(ws.repo)}</span><div class="ws-main"><span class="ws-kind ${ws.kindCls}">${esc(ws.kindLabel)}</span>${inner}</div><span class="ws-age">${ago(ws.at)}</span></li>`;
+      const renderWs = (w) => {
+        const titleHtml = w.jumpTab
+          ? `<button type="button" class="row-link-btn" data-jump-tab="${esc(w.jumpTab)}" data-jump-sub="${esc(w.jumpSub || "")}" data-jump-person="${esc(w.jumpPerson || "")}">${esc(w.text)}</button>`
+          : w.url ? extLink(w.url, esc(w.text), "", w.text) : esc(w.text);
+        return `<li class="list-row"><span class="dot ${w.dot}"></span><span class="repo-chip" title="${esc(w.repo)}">${esc(w.repo)}</span><div class="row-main"><div class="row-title" title="${esc(w.text)}">${titleHtml}</div></div><span class="row-end"><span class="${w.dot === "orange" ? "orange-txt" : w.dot === "blue" ? "blue-txt" : "dim"}" style="font-size:11.5px">${esc(w.metaLabel)}</span><span>${ago(w.at)}</span></span></li>`;
       };
 
-      const foldParts = [];
-      if (tailRows.length) foldParts.push(`另有 ${tailRows.length} 项动态`);
-      if (branches.length) foldParts.push(`${branches.length} 个开发分支`);
-      const foldHtml = foldParts.length
-        ? `<details class="fold" data-k="p-${esc(p.login)}"><summary>${esc(foldParts.join("、"))}</summary>
-            ${tailRows.length ? `<ul class="ws-list" style="margin-top:6px">${tailRows.map(renderWs).join("")}</ul>` : ""}
-            ${branches.length ? `<ul class="branch-list">${branches.slice(0, 20).map((b) => `<li><span class="mono dim">${esc(b.repo)}</span>${extLink(b.url, esc(b.name + (b.collapsed_count ? ` (+${b.collapsed_count})` : "")), "mono", b.headline)}</li>`).join("")}${branches.length > 20 ? `<li class="dim">其余 ${branches.length - 20} 个分支已省略</li>` : ""}</ul>` : ""}
+      const fp = [];
+      if (tailRows.length) fp.push(`另有 ${tailRows.length} 项动态`);
+      if (branches.length) fp.push(`${branches.length} 个开发分支`);
+      const foldHtml = fp.length
+        ? `<details class="disclosure" data-k="p-${esc(p.login)}"><summary>${esc(fp.join(" · "))}</summary>
+            ${tailRows.length ? `<ul class="list" style="margin-top:6px">${tailRows.map(renderWs).join("")}</ul>` : ""}
+            ${branches.length ? `<ul class="branch-list">${branches.slice(0, 20).map((b) => `<li><span class="repo-chip">${esc(b.repo)}</span>${extLink(b.url, esc(b.name + (b.collapsed_count ? ` (+${b.collapsed_count})` : "")), "mono", b.headline)}</li>`).join("")}${branches.length > 20 ? `<li class="dim">其余 ${branches.length - 20} 个分支已省略</li>` : ""}</ul>` : ""}
           </details>`
         : "";
 
-      return `<div class="card person-card">
-        <h3>${whoBtn(p.login)}<span class="age">${ago(p.last_active_at)}</span></h3>
-        <div class="person-sub">${esc(subBits || "近期活跃")}</div>
-        ${headRows.length ? `<ul class="ws-list">${headRows.map(renderWs).join("")}</ul>` : '<p class="dim" style="margin:0;font-size:12.5px">暂无主线动态</p>'}
+      return `<div class="card card-pad">
+        <div class="person-head">${avatarHtml(p.login)}<div class="person-info"><div class="person-name">${whoBtn(p.login)}</div><div class="person-sub">${esc(subBits || "近期活跃")}</div></div><span class="person-age">${ago(p.last_active_at)}</span></div>
+        ${headRows.length ? `<ul class="list">${headRows.map(renderWs).join("")}</ul>` : '<div class="dim" style="font-size:12.5px">暂无主线动态</div>'}
         ${foldHtml}
       </div>`;
     });
-    $("people-body").innerHTML = `<div class="wall">${cards.join("")}</div>`;
+    $("people-body").innerHTML = `<div class="card-grid">${cards.join("")}</div>`;
   }
 
   // ---------- Tab 2: 跨仓任务 ----------
@@ -2310,499 +2236,258 @@ query($org: String!) {
       if (depth.has(id)) return depth.get(id);
       if (seen.has(id)) return 0;
       seen.add(id);
-      const t = byId.get(id);
-      const deps = ((t && t.blocked_by) || []).filter((b) => byId.has(b));
+      const deps = ((byId.get(id) && byId.get(id).blocked_by) || []).filter((b) => byId.has(b));
       const d = deps.length ? 1 + Math.max(...deps.map((b) => getDepth(b, seen))) : 0;
-      depth.set(id, d);
-      return d;
+      depth.set(id, d); return d;
     };
     tasks.forEach((t) => getDepth(t.id, new Set()));
     const layers = [];
-    tasks.forEach((t) => {
-      const l = depth.get(t.id) || 0;
-      if (!layers[l]) layers[l] = [];
-      layers[l].push(t);
-    });
-    const nodeW = 196, nodeH = 48, gapX = 56, gapY = 18, pad = 16;
+    tasks.forEach((t) => { const l = depth.get(t.id) || 0; (layers[l] = layers[l] || []).push(t); });
+    const nodeW = 200, nodeH = 52, gapX = 56, gapY = 18, pad = 16;
     const maxRows = Math.max(1, ...layers.map((l) => (l || []).length));
     const width = pad * 2 + layers.length * nodeW + Math.max(0, layers.length - 1) * gapX;
     const height = pad * 2 + maxRows * nodeH + Math.max(0, maxRows - 1) * gapY;
     const pos = new Map();
-    layers.forEach((layer, li) => {
-      const arr = layer || [];
-      const colH = arr.length * nodeH + Math.max(0, arr.length - 1) * gapY;
-      const startY = pad + (height - pad * 2 - colH) / 2;
+    layers.forEach((arr, li) => {
+      arr = arr || [];
+      const startY = pad + (height - pad * 2 - (arr.length * nodeH + Math.max(0, arr.length - 1) * gapY)) / 2;
       arr.forEach((t, ri) => pos.set(t.id, { x: pad + li * (nodeW + gapX), y: startY + ri * (nodeH + gapY) }));
     });
     const edges = [];
-    tasks.forEach((t) => {
-      const dst = pos.get(t.id);
-      (t.blocked_by || []).forEach((bid) => {
-        const src = pos.get(bid);
-        if (!src || !dst) return;
-        const bt = byId.get(bid);
-        const done = bt && (bt.effective_status === "completed" || bt.effective_status === "cancelled");
-        const x1 = src.x + nodeW, y1 = src.y + nodeH / 2, x2 = dst.x, y2 = dst.y + nodeH / 2;
-        const mx = (x1 + x2) / 2;
-        edges.push(`<path class="w${done ? " ref" : ""}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" marker-end="url(#dag-arr)"/>`);
-      });
-    });
-    const statusLabel = { ready: "可认领", in_progress: "推进中", blocked: "被阻塞", completed: "已完成", cancelled: "已取消" };
+    tasks.forEach((t) => (t.blocked_by || []).forEach((bid) => {
+      const src = pos.get(bid), dst = pos.get(t.id); if (!src || !dst) return;
+      const done = byId.get(bid) && ["completed", "cancelled"].includes(byId.get(bid).effective_status);
+      const x1 = src.x + nodeW, y1 = src.y + nodeH / 2, x2 = dst.x, y2 = dst.y + nodeH / 2, mx = (x1 + x2) / 2;
+      edges.push(`<path class="dag-edge${done ? " done" : ""}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" marker-end="url(#hig-arr)"/>`);
+    }));
+    const sl = { ready: "可认领", in_progress: "推进中", blocked: "被阻塞", completed: "已完成", cancelled: "已取消" };
     const nodes = tasks.map((t) => {
       const p = pos.get(t.id);
-      const cls = t.effective_status === "completed" ? "box ref" : t.effective_status === "in_progress" ? "box hl" : t.effective_status === "blocked" ? "box off" : "box";
-      const title = t.subject.length > 15 ? t.subject.slice(0, 14) + "…" : t.subject;
-      return `<g class="dag-node" data-dag-id="${esc(t.id)}" transform="translate(${p.x},${p.y})"><rect class="${cls}" width="${nodeW}" height="${nodeH}" rx="6"/><text class="t" x="10" y="19" style="font-size:12px">${esc(t.id)} · ${esc(statusLabel[t.effective_status] || t.effective_status)}</text><text class="s" x="10" y="37">${esc(title)}</text></g>`;
+      const cls = t.effective_status === "completed" ? "done" : t.effective_status === "in_progress" ? "hl" : t.effective_status === "blocked" ? "blocked" : "";
+      const txt = t.subject.length > 14 ? t.subject.slice(0, 13) + "…" : t.subject;
+      return `<g class="dag-node ${cls}" data-dag-id="${esc(t.id)}" transform="translate(${p.x},${p.y})"><rect width="${nodeW}" height="${nodeH}" rx="10"/><text class="dt" x="12" y="21">${esc(t.id)} · ${esc(sl[t.effective_status] || t.effective_status)}</text><text class="ds" x="12" y="39">${esc(txt)}</text></g>`;
     });
-    return `<div class="card dag-wrap"><svg class="dg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><defs><marker id="dag-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="var(--accent)"/></marker></defs>${edges.join("")}${nodes.join("")}</svg></div>`;
+    return `<div class="card dag-card"><svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><defs><marker id="hig-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="var(--blue)"/></marker></defs>${edges.join("")}${nodes.join("")}</svg></div>`;
   }
 
   async function mutateTask(taskId, action) {
     const d = state.data;
-    if (!d || !d.config_repo || !state.settings.token) {
-      showToast("未配置私有任务仓，无法写入", true);
-      return;
-    }
+    if (!d || !d.config_repo || !state.settings.token) { showToast("未配置私有任务仓，无法写入", true); return; }
     const existing = ((d.task_board && d.task_board.tasks) || []).find((x) => x.id === taskId);
     if (!existing) return;
-    const now = isoUtc(Date.now() / 1000);
-    const me = d.viewer_login || "unknown";
-    const taskJson = {
-      id: existing.id,
-      subject: existing.subject,
-      description: existing.description || "",
-      status: existing.status,
-      owner: existing.owner || "",
-      priority: existing.priority || "",
-      repos: existing.repos || [],
-      blocked_by: existing.blocked_by || [],
-      refs: existing.raw_refs || [],
-      notes: existing.notes || "",
-      created_by: existing.created_by || me,
-      created_at: existing.created_at || now,
-      updated_at: now,
-    };
-    let msg = `task(${taskId}): update ${existing.subject}`;
-    if (action === "claim") {
-      taskJson.status = "in_progress";
-      taskJson.owner = me;
-      msg = `task(${taskId}): claim @${me}`;
-    } else if (action === "release") {
-      taskJson.status = "pending";
-      taskJson.owner = "";
-      msg = `task(${taskId}): release`;
-    } else if (action === "done") {
-      taskJson.status = "completed";
-      msg = `task(${taskId}): done ${existing.subject}`;
-    }
-    state.taskBusy = taskId;
-    renderTasksTab(d);
-    bindDynamicEvents();
+    const now = isoUtc(Date.now() / 1000), me = d.viewer_login || "unknown";
+    const taskJson = { id: existing.id, subject: existing.subject, description: existing.description || "", status: existing.status, owner: existing.owner || "", priority: existing.priority || "", repos: existing.repos || [], blocked_by: existing.blocked_by || [], refs: existing.raw_refs || [], notes: existing.notes || "", created_by: existing.created_by || me, created_at: existing.created_at || now, updated_at: now };
+    let msg = `task(${taskId}): update`;
+    if (action === "claim") { taskJson.status = "in_progress"; taskJson.owner = me; msg = `task(${taskId}): claim @${me}`; }
+    else if (action === "release") { taskJson.status = "pending"; taskJson.owner = ""; msg = `task(${taskId}): release`; }
+    else if (action === "done") { taskJson.status = "completed"; msg = `task(${taskId}): done`; }
+    state.taskBusy = taskId; renderTasksTab(d); bindDynamicEvents();
     try {
-      await writeTaskFile({
-        token: state.settings.token,
-        org: d.org,
-        repo: d.config_repo,
-        branch: d.config_branch || "main",
-        dir: d.tasks_dir || "tasks",
-        task: taskJson,
-        sha: existing.sha || "",
-        message: msg,
-      });
+      await writeTaskFile({ token: state.settings.token, org: d.org, repo: d.config_repo, branch: d.config_branch || "main", dir: d.tasks_dir || "tasks", task: taskJson, sha: existing.sha || "", message: msg });
       showToast(`已更新 ${taskId}`, false);
       await refreshBoard(false);
-    } catch (e) {
-      showToast(String(e.message || e), true);
-    } finally {
-      state.taskBusy = "";
-      if (state.data) {
-        renderTasksTab(state.data);
-        bindDynamicEvents();
-      }
-    }
+    } catch (e) { showToast(String(e.message || e), true); }
+    finally { state.taskBusy = ""; if (state.data) { renderTasksTab(state.data); bindDynamicEvents(); } }
   }
 
   async function submitNewTask(ev) {
     ev.preventDefault();
     const d = state.data;
-    if (!d || !d.config_repo) {
-      showToast("需先配置私有配置仓才能新建任务", true);
-      return;
-    }
+    if (!d || !d.config_repo) { showToast("需先配置私有配置仓", true); return; }
     const subject = $("tf-subject").value.trim();
     if (!subject) return;
     const repos = $("tf-repos").value.split(",").map((s) => s.trim()).filter(Boolean);
-    const priority = $("tf-priority").value.trim();
     const blockedBy = $("tf-blockers").value.split(",").map((s) => s.trim()).filter(Boolean);
-    const rawRefs = $("tf-refs").value.split(",").map((s) => s.trim()).filter(Boolean);
     const refs = [];
-    for (const r of rawRefs) {
+    for (const r of $("tf-refs").value.split(",").map((s) => s.trim()).filter(Boolean)) {
       const parsed = parseTaskRefStr(r);
-      if (!parsed) {
-        showToast(`无法解析关联项 "${r}"（例：pr:repo#12）`, true);
-        return;
-      }
+      if (!parsed) { showToast(`无法解析引用 "${r}"`, true); return; }
       refs.push(parsed);
     }
     const tid = nextTaskId((d.task_board && d.task_board.tasks) || []);
-    const now = isoUtc(Date.now() / 1000);
-    const me = d.viewer_login || "unknown";
-    const taskJson = {
-      id: tid,
-      subject,
-      description: $("tf-desc").value.trim(),
-      status: "pending",
-      owner: "",
-      priority,
-      repos,
-      blocked_by: blockedBy,
-      refs,
-      notes: "",
-      created_by: me,
-      created_at: now,
-      updated_at: now,
-    };
-    const btn = $("tf-submit");
-    btn.disabled = true;
-    btn.textContent = "提交中…";
+    const now = isoUtc(Date.now() / 1000), me = d.viewer_login || "unknown";
+    const taskJson = { id: tid, subject, description: $("tf-desc").value.trim(), status: "pending", owner: "", priority: $("tf-priority").value.trim(), repos, blocked_by: blockedBy, refs, notes: "", created_by: me, created_at: now, updated_at: now };
+    const btn = $("tf-submit"); btn.disabled = true; btn.textContent = "创建中…";
     try {
-      await writeTaskFile({
-        token: state.settings.token,
-        org: d.org,
-        repo: d.config_repo,
-        branch: d.config_branch || "main",
-        dir: d.tasks_dir || "tasks",
-        task: taskJson,
-        sha: "",
-        message: `task(${tid}): create ${subject}`,
-      });
-      state.showTaskForm = false;
+      await writeTaskFile({ token: state.settings.token, org: d.org, repo: d.config_repo, branch: d.config_branch || "main", dir: d.tasks_dir || "tasks", task: taskJson, sha: "", message: `task(${tid}): create ${subject}` });
+      $("task-create-form").reset();
+      closeModal("task-modal");
       showToast(`已创建 ${tid}`, false);
       await refreshBoard(false);
-    } catch (e) {
-      showToast(String(e.message || e), true);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "创建任务";
-    }
+    } catch (e) { showToast(String(e.message || e), true); }
+    finally { btn.disabled = false; btn.textContent = "创建任务"; }
   }
 
   function renderTasksTab(d) {
     const tb = d.task_board || { status: "empty", counts: {}, tasks: [] };
     const canWrite = Boolean(d.config_repo);
+    $("open-task-modal").hidden = !canWrite;
     const c = tb.counts || {};
     const activeCount = (c.ready || 0) + (c.in_progress || 0) + (c.blocked || 0);
 
-    const formHtml = state.showTaskForm
-      ? `<form class="card task-form" id="task-create-form">
-          <div class="tf-grid">
-            <label>任务标题 *<input id="tf-subject" type="text" placeholder="简明描述跨仓目标" required></label>
-            <label>涉及仓库（逗号分隔）<input id="tf-repos" type="text" placeholder="repo-a,repo-b"></label>
-            <label>优先级<select id="tf-priority"><option value="">无</option><option value="P0">P0</option><option value="P1">P1</option><option value="P2">P2</option></select></label>
-            <label>前置依赖（逗号分隔）<input id="tf-blockers" type="text" placeholder="T-001"></label>
-            <label>关联 PR / Issue<input id="tf-refs" type="text" placeholder="pr:repo#12,issue:repo#5"></label>
-            <label>补充说明<input id="tf-desc" type="text" placeholder="验收标准或风险（可选）"></label>
-          </div>
-          <div class="tf-acts">
-            <button type="submit" class="btn primary" id="tf-submit">创建任务</button>
-            <button type="button" class="btn" id="tf-cancel">取消</button>
-            <span class="dim" style="font-size:11.5px">将写入私有配置仓 <code>${esc(d.tasks_dir || "tasks")}/T-NNN.json</code></span>
-          </div>
-        </form>`
-      : "";
-
     if (tb.status === "empty" || tb.status === "disabled") {
-      $("task-filters").innerHTML = canWrite
-        ? `<div class="seg-pills"><span class="dim" style="font-size:13px">暂无登记的跨仓任务</span></div><div class="r"><button type="button" class="btn primary" id="toggle-task-form">${state.showTaskForm ? "收起表单" : "+ 新建跨仓任务"}</button></div>`
-        : `<span class="dim" style="font-size:13px">暂无跨仓任务</span>`;
-      $("tasks-body").innerHTML = formHtml + `<div class="empty">只为「跨仓 / 有前后依赖 / 容易撞车」的任务建卡，单仓小修不必登记。支持 CLI（<code>bin/curry-task</code>）或直接点击右上角按钮创建。</div>`;
+      $("task-controls").innerHTML = "";
+      $("tasks-body").innerHTML = `<div class="empty"><strong>暂无跨仓任务</strong>只为跨仓、有前后依赖或易撞车的任务建卡。点击右上角「新建任务」或使用 CLI <code>bin/curry-task create</code>。</div>`;
     } else {
-      $("task-filters").innerHTML = `<div class="seg-pills">${[
-        ["active", "未完成", activeCount, ""],
-        ["ready", "可认领", c.ready || 0, ""],
-        ["in_progress", "推进中", c.in_progress || 0, ""],
-        ["blocked", "被阻塞", c.blocked || 0, "warn"],
-      ].map(([k, lbl, cnt, cls]) => `<button type="button" class="pill ${cls}${state.taskFilter === k ? " on" : ""}" data-task-filter="${k}">${lbl}<span class="cnt">${cnt}</span></button>`).join("")}</div>` +
-        (canWrite ? `<div class="r"><button type="button" class="btn primary" id="toggle-task-form">${state.showTaskForm ? "收起表单" : "+ 新建任务"}</button></div>` : "");
-
+      $("task-controls").innerHTML = `<div class="segmented">${[["active", "未完成", activeCount], ["ready", "可认领", c.ready || 0], ["in_progress", "推进中", c.in_progress || 0], ["blocked", "被阻塞", c.blocked || 0]].map(([k, lbl, cnt]) => `<button type="button" class="seg-btn${state.taskFilter === k ? " on" : ""}" data-task-filter="${k}">${lbl}<span class="cnt">${cnt}</span></button>`).join("")}</div>`;
       const allTasks = tb.tasks || [];
-      const matches = (t) => {
-        if (state.person && !matchPerson(t.owner)) return false;
-        return matchQuery(`${t.id} ${t.subject} ${t.owner} ${(t.repos || []).join(" ")} ${(t.refs || []).map((r) => r.label).join(" ")}`);
-      };
-      const filtered = allTasks.filter((t) => {
-        if (!matches(t)) return false;
-        if (state.taskFilter === "active") return t.effective_status !== "completed" && t.effective_status !== "cancelled";
-        return t.effective_status === state.taskFilter;
-      });
-      const doneMatches = state.taskFilter === "active" ? allTasks.filter((t) => (t.effective_status === "completed" || t.effective_status === "cancelled") && matches(t)) : [];
-      const stTxt = {
-        ready: '<span class="acc-txt">可认领</span>',
-        in_progress: '<span class="acc-txt">推进中</span>',
-        blocked: '<span class="warn-txt">被阻塞</span>',
-        completed: '<span class="dim">已完成</span>',
-        cancelled: '<span class="dim">已取消</span>',
-      };
+      const matches = (t) => (!state.person || matchPerson(t.owner)) && matchQuery(`${t.id} ${t.subject} ${t.owner} ${(t.repos || []).join(" ")}`);
+      const filtered = allTasks.filter((t) => matches(t) && (state.taskFilter === "active" ? !["completed", "cancelled"].includes(t.effective_status) : t.effective_status === state.taskFilter));
+      const doneMatches = state.taskFilter === "active" ? allTasks.filter((t) => ["completed", "cancelled"].includes(t.effective_status) && matches(t)) : [];
       const renderRow = (t) => {
-        const refLinks = (t.refs || []).map((r) => extLink(r.url, esc(r.label), "inline-link mono", r.title)).join("");
-        const depTxt = [
-          (t.unmet_blockers || []).length ? `<span class="warn-txt">等 ${esc(t.unmet_blockers.join(","))}</span>` : "",
-          (t.blocks || []).length ? `<span class="dim">解锁 ${esc(t.blocks.join(","))}</span>` : "",
-        ].filter(Boolean).join(" · ");
-        let actHtml = '<span class="dim">-</span>';
+        const dot = t.effective_status === "blocked" ? "orange" : t.effective_status === "completed" ? "green" : t.effective_status === "in_progress" ? "blue" : "";
+        const stTxt = { ready: "可认领", in_progress: "推进中", blocked: "被阻塞", completed: "已完成", cancelled: "已取消" }[t.effective_status] || t.effective_status;
+        const chips = [
+          `<span class="mono dim">${esc(t.id)}</span>`,
+          t.priority ? `<span class="tag-soft${t.priority === "P0" ? " orange" : " blue"}">${esc(t.priority)}</span>` : "",
+          ...(t.repos || []).map((r) => `<span class="repo-chip">${esc(r)}</span>`),
+          ...(t.unmet_blockers || []).map((b) => `<span class="tag-soft orange">等 ${esc(b)}</span>`),
+          ...(t.refs || []).map((r) => extLink(r.url, esc(r.label), "tag-soft mono", r.title)),
+        ].filter(Boolean).join("");
+        let acts = "";
         if (canWrite) {
           const dis = state.taskBusy === t.id ? " disabled" : "";
-          if (t.effective_status === "ready") actHtml = `<button type="button" class="btn sm"${dis} data-task-act="claim" data-task-id="${esc(t.id)}">认领</button>`;
-          else if (t.effective_status === "in_progress") actHtml = `<button type="button" class="btn sm primary"${dis} data-task-act="done" data-task-id="${esc(t.id)}">完成</button> <button type="button" class="btn sm"${dis} data-task-act="release" data-task-id="${esc(t.id)}">释放</button>`;
+          if (t.effective_status === "ready") acts = `<button type="button" class="pill-btn sm"${dis} data-task-act="claim" data-task-id="${esc(t.id)}">认领</button>`;
+          else if (t.effective_status === "in_progress") acts = `<button type="button" class="pill-btn sm primary"${dis} data-task-act="done" data-task-id="${esc(t.id)}">完成</button><button type="button" class="pill-btn sm"${dis} data-task-act="release" data-task-id="${esc(t.id)}">释放</button>`;
         }
-        return `<tr data-task-row="${esc(t.id)}"${state.highlightTaskId === t.id ? ' class="hl-task"' : ""}>
-          <td class="mono nowrap">${esc(t.id)}</td>
-          <td class="nowrap">${stTxt[t.effective_status] || esc(t.effective_status)}${t.priority ? ` <span class="dim mono">${esc(t.priority)}</span>` : ""}</td>
-          <td class="title-cell"><b>${esc(t.subject)}</b>${refLinks ? `<span class="subline">${refLinks}</span>` : ""}</td>
-          <td class="mono nowrap dim">${(t.repos || []).map(esc).join(", ") || "-"}</td>
-          <td class="nowrap">${t.owner ? whoBtn(t.owner) : '<span class="dim">-</span>'}</td>
-          <td class="nowrap" style="font-size:12px">${depTxt || '<span class="dim">-</span>'}</td>
-          <td class="nowrap">${actHtml}</td>
-          <td class="n dim">${ago(t.updated_at)}</td>
-        </tr>`;
+        return `<div class="list-row padded${state.highlightTaskId === t.id ? " hl" : ""}" data-task-row="${esc(t.id)}"><span class="dot ${dot}"></span><div class="row-main"><div class="row-title">${esc(t.subject)}</div><div class="row-sub">${chips}</div></div><div class="row-end"><span class="${dot === "orange" ? "orange-txt" : dot === "blue" ? "blue-txt" : "dim"}">${t.owner ? whoBtn(t.owner) : esc(stTxt)}</span>${acts}<span>${ago(t.updated_at)}</span></div></div>`;
       };
-      const head = '<thead><tr><th>ID</th><th>状态</th><th>任务</th><th>仓库</th><th>负责人</th><th>依赖</th><th>操作</th><th class="n">更新</th></tr></thead>';
-      const dag = buildDagSvg(allTasks.filter(matches));
-      const tbl = filtered.length ? `<div class="card scroll"><table class="t">${head}<tbody>${filtered.map(renderRow).join("")}</tbody></table></div>` : '<div class="empty">当前筛选条件下没有匹配任务。</div>';
-      const doneFold = doneMatches.length ? `<details class="fold-hint" data-k="tasks-done"><summary>已完成 / 已取消（${doneMatches.length} 项）</summary><div class="card scroll" style="margin-top:8px"><table class="t">${head}<tbody>${doneMatches.map(renderRow).join("")}</tbody></table></div></details>` : "";
-      $("tasks-body").innerHTML = formHtml + dag + tbl + doneFold;
+      $("tasks-body").innerHTML = buildDagSvg(allTasks.filter(matches))
+        + (filtered.length ? `<div class="card"><div class="list">${filtered.map(renderRow).join("")}</div></div>` : '<div class="empty">当前筛选条件下没有匹配任务。</div>')
+        + (doneMatches.length ? `<details class="disclosure standalone" data-k="tasks-done"><summary>已完成 / 已取消（${doneMatches.length} 项）</summary><div class="card" style="margin-top:8px"><div class="list">${doneMatches.map(renderRow).join("")}</div></div></details>` : "");
     }
 
-    // Org Projects v2: full table ONLY when ok & non-empty; otherwise 1-line collapsed note
-    const pb = d.project_board;
-    const pw = $("projects-wrap");
-    if (!pb || pb.status === "disabled") {
-      pw.innerHTML = "";
-      return;
-    }
+    const pb = d.project_board, pw = $("projects-wrap");
+    if (!pb || pb.status === "disabled") { pw.innerHTML = ""; return; }
     if (pb.status !== "ok") {
-      pw.innerHTML = `<details class="fold-hint" data-k="proj-note"><summary>GitHub Org Projects（${pb.status === "empty" ? "暂无开放项目" : pb.status === "missing_scope" ? "未授权 read:project" : "拉取异常"}）</summary><p>${esc(pb.message || "组织下暂无开放的 GitHub Project。")}</p></details>`;
+      const label = pb.status === "empty" ? "暂无开放项目" : pb.status === "missing_scope" ? "未授权 read:project" : "拉取异常";
+      pw.innerHTML = `<details class="disclosure standalone" data-k="proj-note"><summary>GitHub Org Projects（${label}）</summary><p class="dim" style="font-size:12.5px;margin:6px 0 0 14px">${esc(pb.message || "组织下暂无开放的 GitHub Project。")}</p></details>`;
       return;
     }
-    const items = (pb.items || []).filter((it) => {
-      if (state.person && !(it.assignees || []).some(matchPerson)) return false;
-      if (state.projectStatus === "__active__") return !it.is_done;
-      if (state.projectStatus === "__blocked__") return it.is_blocked && !it.is_done;
-      return it.status === state.projectStatus;
-    });
-    const head = '<thead><tr><th>状态</th><th>标题</th><th>仓库</th><th>负责人</th><th class="n">更新</th></tr></thead>';
-    const rows = items.map((it) => `<tr>
-      <td class="nowrap"><span class="${it.is_blocked && !it.is_done ? "warn-txt" : it.is_done ? "dim" : "acc-txt"}">${esc(it.status)}</span>${it.priority ? ` <span class="dim mono">${esc(it.priority)}</span>` : ""}</td>
-      <td class="title-cell">${extLink(it.url, esc(it.title))}</td>
-      <td class="mono nowrap dim">${it.repo ? `${esc(it.repo)}${it.number != null ? "#" + it.number : ""}` : "-"}</td>
-      <td class="nowrap">${(it.assignees || []).length ? it.assignees.map(whoBtn).join("、") : '<span class="dim">-</span>'}</td>
-      <td class="n dim">${ago(it.updated_at)}</td>
-    </tr>`).join("");
-    pw.innerHTML = `<div class="card scroll"><h3>GitHub Org Projects <small>${(pb.projects || []).map((p) => extLink(p.url, esc(p.title), "inline-link")).join("")}</small></h3>${items.length ? `<table class="t">${head}<tbody>${rows}</tbody></table>` : '<div class="dim" style="font-size:13px">暂无匹配项</div>'}</div>`;
+    const items = (pb.items || []).filter((it) => !it.is_done && (!state.person || (it.assignees || []).some(matchPerson)));
+    pw.innerHTML = `<div class="group-label">GitHub Org Projects <small>${(pb.projects || []).map((p) => extLink(p.url, esc(p.title))).join(" · ")}</small></div><div class="card"><div class="list">${items.length ? items.map((it) => `<div class="list-row padded"><span class="dot ${it.is_blocked ? "orange" : "blue"}"></span><div class="row-main"><div class="row-title">${extLink(it.url, esc(it.title))}</div><div class="row-sub"><span class="tag-soft${it.is_blocked ? " orange" : " blue"}">${esc(it.status)}</span>${it.repo ? `<span class="repo-chip">${esc(it.repo)}${it.number != null ? "#" + it.number : ""}</span>` : ""}</div></div><div class="row-end">${(it.assignees || []).map(whoBtn).join("、") || '<span class="dim">-</span>'}<span>${ago(it.updated_at)}</span></div></div>`).join("") : '<div class="list-row padded dim">暂无未完成项目项</div>'}</div></div>`;
   }
 
-  // ---------- Tab 3: PR & Issue ----------
+  // ---------- Tab 3: PR & Issue (Single Focused List via Sub-Segmented Control) ----------
 
   function renderQueueTab(d) {
-    // 1. Open PRs
     const prs = (d.prs || []).filter((pr) => matchPerson(pr.author) && matchQuery(`${pr.repo} #${pr.number} ${pr.title} ${pr.author} ${pr.head_ref}`));
-    $("prs-body").innerHTML = `<div class="card scroll"><h3>待合 PR <small>${prs.length} 个</small></h3>${
-      prs.length
-        ? `<table class="t"><thead><tr><th>仓库</th><th>PR</th><th>作者</th><th>状态</th><th class="n">更新</th></tr></thead><tbody>${prs.map((pr) => {
-            const sub = [pr.head_ref, pr.additions || pr.deletions ? `+${pr.additions}/-${pr.deletions}` : ""].filter(Boolean).join(" · ");
-            const marks = [
-              pr.is_draft ? '<span class="mark muted">草稿</span>' : "",
-              pr.project_status ? `<span class="mark ${pr.project_blocked ? "warn" : "acc"}">${esc(pr.project_status)}</span>` : "",
-              ...(pr.task_ids || []).map((id) => `<span class="mark acc mono">${esc(id)}</span>`),
-            ].filter(Boolean).join("");
-            const ci = pr.ci_state === "SUCCESS" ? "CI 通过" : pr.ci_state === "FAILURE" || pr.ci_state === "ERROR" ? '<span class="warn-txt">CI 失败</span>' : pr.ci_state === "PENDING" ? '<span class="acc-txt">运行中</span>' : '<span class="dim">-</span>';
-            return `<tr>
-              <td class="repo-cell">${extLink(pr.repo_url, esc(pr.repo))}</td>
-              <td class="title-cell">${extLink(pr.url, `#${pr.number} ${esc(pr.title)}`)}${marks}<span class="subline mono">${esc(sub)}</span></td>
-              <td class="nowrap">${whoBtn(pr.author)}</td>
-              <td class="nowrap" style="font-size:12px">${ci}</td>
-              <td class="n dim">${ago(pr.updated_at)}</td>
-            </tr>`;
-          }).join("")}</tbody></table>`
-        : '<div class="dim" style="font-size:13px">当前没有待合 PR。</div>'
-    }</div>`;
-
-    // 2. Waiting merge trains (only shown when non-empty)
     const trains = (d.trains || []).filter((tr) => matchPerson(tr.author) && matchQuery(`${tr.branch} ${tr.repos.join(" ")} ${tr.author} ${tr.headline}`));
-    $("trains-body").innerHTML = trains.length
-      ? `<div class="card scroll"><h3>合并列车队列 <small>${trains.length} 条 train/* 等待合入</small></h3><table class="t"><thead><tr><th>分支</th><th>仓库</th><th>作者</th><th>最新提交</th><th class="n">更新</th></tr></thead><tbody>${trains.map((tr) => `<tr>
-          <td class="nowrap">${extLink(tr.url, esc(tr.branch), "mono")}${tr.cross_repo ? `<span class="mark warn">跨 ${tr.repos.length} 仓</span>` : ""}</td>
-          <td class="mono nowrap dim">${tr.repos.map(esc).join(", ")}</td>
-          <td class="nowrap">${whoBtn(tr.author)}</td>
-          <td class="title-cell">${esc(tr.headline)}</td>
-          <td class="n dim">${ago(tr.updated_at)}</td>
-        </tr>`).join("")}</tbody></table></div>`
-      : "";
-
-    // 3. Open Issues pool (clean segmented toggle + repo dropdown!)
     const is = d.issues_summary || { total: 0, assigned: 0, unassigned: 0, by_repo: [] };
-    const filtered = (d.issues || []).filter((iss) => {
-      if (state.issueRepo && iss.repo !== state.issueRepo) return false;
-      if (state.issueMode === "unassigned" && iss.assignees.length > 0) return false;
-      if (state.issueMode === "assigned" && iss.assignees.length === 0) return false;
-      if (state.person && !(matchPerson(iss.author) || (iss.assignees || []).some(matchPerson))) return false;
-      return matchQuery(`${iss.repo} #${iss.number} ${iss.title} ${iss.author} ${(iss.assignees || []).join(" ")}`);
-    });
-    const shown = filtered.slice(0, state.issueExpand ? filtered.length : 15);
-    const repoOpts = ['<option value="">全部仓库</option>']
-      .concat((is.by_repo || []).map((r) => `<option value="${esc(r.repo)}"${state.issueRepo === r.repo ? " selected" : ""}>${esc(r.repo)} (${r.total})</option>`))
-      .join("");
-    const modePills = [
-      ["unassigned", "未认领", is.unassigned, "warn"],
-      ["assigned", "已认领", is.assigned, ""],
-      ["all", "全部", is.total, ""],
-    ].map(([k, lbl, cnt, cls]) => `<button type="button" class="pill ${cls}${state.issueMode === k ? " on" : ""}" data-issue-mode="${k}">${lbl}<span class="cnt">${cnt}</span></button>`).join("");
-    const moreBtn = filtered.length > 15 ? `<div style="margin-top:10px"><button type="button" class="btn" id="toggle-issues">${state.issueExpand ? "收起到前 15 条" : `显示全部 ${filtered.length} 条`}</button></div>` : "";
-    $("issues-wrap").innerHTML = `<div class="card scroll">
-      <h3>开放 Issue <small>${filtered.length} 条匹配</small></h3>
-      <div class="subbar"><div class="seg-pills">${modePills}</div><div class="r"><select class="sel" id="issue-repo-sel" aria-label="按仓库筛选 Issue">${repoOpts}</select></div></div>
-      ${shown.length ? `<table class="t"><thead><tr><th>仓库</th><th>Issue</th><th>认领人</th><th>提出人</th><th class="n">更新</th></tr></thead><tbody>${shown.map((iss) => `<tr>
-        <td class="repo-cell">${extLink(iss.repo_url, esc(iss.repo))}</td>
-        <td class="title-cell">${extLink(iss.url, `#${iss.number} ${esc(iss.title)}`)}${iss.project_status ? `<span class="mark ${iss.project_blocked ? "warn" : "acc"}">${esc(iss.project_status)}</span>` : ""}${(iss.task_ids || []).map((id) => `<span class="mark acc mono">${esc(id)}</span>`).join("")}</td>
-        <td class="nowrap">${iss.assignees.length ? iss.assignees.map(whoBtn).join("、") : '<span class="warn-txt" style="font-size:12px">未认领</span>'}</td>
-        <td class="nowrap dim">${whoBtn(iss.author)}</td>
-        <td class="n dim">${ago(iss.updated_at)}</td>
-      </tr>`).join("")}</tbody></table>${moreBtn}` : '<div class="dim" style="font-size:13px">当前筛选条件下没有开放 Issue。</div>'}
+    const allMatchedIssues = (d.issues || []).filter((iss) => (!state.issueRepo || iss.repo === state.issueRepo) && (state.issueMode === "all" || (state.issueMode === "unassigned" ? iss.assignees.length === 0 : iss.assignees.length > 0)) && (!state.person || matchPerson(iss.author) || (iss.assignees || []).some(matchPerson)) && matchQuery(`${iss.repo} #${iss.number} ${iss.title} ${iss.author}`));
+
+    $("queue-meta").textContent = `${d.summary.open_pr_count} 待合 PR · ${d.summary.train_count} 列车 · ${is.unassigned} 未认领 Issue`;
+
+    const subSeg = `<div class="segmented">
+      <button type="button" class="seg-btn${state.queueSub === "prs" ? " on" : ""}" data-qsub="prs">待合 PR<span class="cnt">${prs.length}</span></button>
+      <button type="button" class="seg-btn${state.queueSub === "trains" ? " on" : ""}" data-qsub="trains">合并列车<span class="cnt">${trains.length}</span></button>
+      <button type="button" class="seg-btn${state.queueSub === "issues" ? " on" : ""}" data-qsub="issues">开放 Issue<span class="cnt">${d.summary.open_issue_count}</span></button>
     </div>`;
+
+    let extraControls = "";
+    if (state.queueSub === "issues") {
+      const repoOpts = ['<option value="">全部仓库</option>'].concat((is.by_repo || []).map((r) => `<option value="${esc(r.repo)}"${state.issueRepo === r.repo ? " selected" : ""}>${esc(r.repo)} (${r.total})</option>`)).join("");
+      extraControls = `<div class="filter-pills">
+        <button type="button" class="filter-pill warn${state.issueMode === "unassigned" ? " on" : ""}" data-issue-mode="unassigned">未认领<span class="cnt">${is.unassigned}</span></button>
+        <button type="button" class="filter-pill${state.issueMode === "assigned" ? " on" : ""}" data-issue-mode="assigned">已认领<span class="cnt">${is.assigned}</span></button>
+        <button type="button" class="filter-pill${state.issueMode === "all" ? " on" : ""}" data-issue-mode="all">全部</button>
+        <select class="apple-select" id="issue-repo-sel" aria-label="按仓库筛选">${repoOpts}</select>
+      </div>`;
+    }
+    $("queue-controls").innerHTML = subSeg + extraControls;
+
+    if (state.queueSub === "prs") {
+      $("queue-body").innerHTML = prs.length
+        ? `<div class="card"><div class="list">${prs.map((pr) => {
+            const sub = [
+              `<span class="repo-chip">${esc(pr.repo)}#${pr.number}</span>`,
+              pr.head_ref ? `<span class="mono">${esc(pr.head_ref)}</span>` : "",
+              pr.additions || pr.deletions ? `<span class="mono">+${pr.additions}/-${pr.deletions}</span>` : "",
+              pr.is_draft ? '<span class="tag-soft">草稿</span>' : "",
+              pr.project_status ? `<span class="tag-soft${pr.project_blocked ? " orange" : " blue"}">${esc(pr.project_status)}</span>` : "",
+              ...(pr.task_ids || []).map((id) => `<span class="tag-soft blue mono">${esc(id)}</span>`),
+            ].filter(Boolean).join("");
+            const ci = pr.ci_state === "SUCCESS" ? '<span class="green-txt">通过</span>' : pr.ci_state === "FAILURE" || pr.ci_state === "ERROR" ? '<span class="red-txt">失败</span>' : pr.ci_state === "PENDING" ? '<span class="blue-txt">运行中</span>' : "";
+            return `<div class="list-row padded"><span class="dot ${pr.is_draft ? "" : "blue"}"></span><div class="row-main"><div class="row-title">${extLink(pr.url, esc(pr.title))}</div><div class="row-sub">${sub}</div></div><div class="row-end">${ci}${whoBtn(pr.author)}<span>${ago(pr.updated_at)}</span></div></div>`;
+          }).join("")}</div></div>`
+        : '<div class="empty"><strong>没有待合 PR</strong>当前筛选条件下 PR 队列为空。</div>';
+    } else if (state.queueSub === "trains") {
+      $("queue-body").innerHTML = trains.length
+        ? `<div class="card"><div class="list">${trains.map((tr) => `<div class="list-row padded"><span class="dot orange"></span><div class="row-main"><div class="row-title">${extLink(tr.url, esc(tr.branch), "mono")}${tr.cross_repo ? ` <span class="tag-soft orange">跨 ${tr.repos.length} 仓</span>` : ""}</div><div class="row-sub">${tr.repos.map((r) => `<span class="repo-chip">${esc(r)}</span>`).join("")}<span>${esc(tr.headline)}</span></div></div><div class="row-end">${whoBtn(tr.author)}<span>${ago(tr.updated_at)}</span></div></div>`).join("")}</div></div>`
+        : '<div class="empty"><strong>合并列车队列为空</strong>当前没有等待合入的 <code>train/*</code> 分支。</div>';
+    } else {
+      const shown = allMatchedIssues.slice(0, state.issueExpand ? allMatchedIssues.length : 15);
+      const more = allMatchedIssues.length > 15 ? `<div style="text-align:center;margin-top:12px"><button type="button" class="pill-btn" id="toggle-issues">${state.issueExpand ? "收起到前 15 条" : `展开全部 ${allMatchedIssues.length} 条`}</button></div>` : "";
+      $("queue-body").innerHTML = shown.length
+        ? `<div class="card"><div class="list">${shown.map((iss) => {
+            const sub = [`<span class="repo-chip">${esc(iss.repo)}#${iss.number}</span>`, iss.project_status ? `<span class="tag-soft${iss.project_blocked ? " orange" : " blue"}">${esc(iss.project_status)}</span>` : "", ...(iss.task_ids || []).map((id) => `<span class="tag-soft blue mono">${esc(id)}</span>`), `<span>提出：${esc(iss.author)}</span>`].filter(Boolean).join("");
+            const assignee = iss.assignees.length ? iss.assignees.map(whoBtn).join("、") : '<span class="orange-txt">未认领</span>';
+            return `<div class="list-row padded"><span class="dot ${iss.assignees.length ? "green" : "orange"}"></span><div class="row-main"><div class="row-title">${extLink(iss.url, esc(iss.title))}</div><div class="row-sub">${sub}</div></div><div class="row-end">${assignee}<span>${ago(iss.updated_at)}</span></div></div>`;
+          }).join("")}</div></div>${more}`
+        : '<div class="empty"><strong>没有匹配的开放 Issue</strong></div>';
+    }
   }
 
-  // ---------- Tab 4: 仓库总览 ----------
+  // ---------- Tab 4: 仓库 (Inset Grouped Sections) ----------
 
   function renderReposTab(d) {
-    $("track-pills").innerHTML = `<div class="seg-pills">${[
-      `<button type="button" class="pill${state.track === "" ? " on" : ""}" data-track="">全部<span class="cnt">${d.summary.repo_total}</span></button>`,
-    ].concat((d.tracks || []).map((t) => `<button type="button" class="pill${state.track === t.id ? " on" : ""}" data-track="${esc(t.id)}">${esc(t.name)}<span class="cnt">${t.count}</span></button>`)).join("")}</div>`;
+    $("repos-meta").textContent = `${d.summary.repo_active} 活跃 · ${d.summary.repo_quiet} 静默`;
+    $("track-pills").innerHTML = `<div class="filter-pills">${[`<button type="button" class="filter-pill${state.track === "" ? " on" : ""}" data-track="">全部<span class="cnt">${d.summary.repo_total}</span></button>`].concat((d.tracks || []).map((t) => `<button type="button" class="filter-pill${state.track === t.id ? " on" : ""}" data-track="${esc(t.id)}">${esc(t.name)}<span class="cnt">${t.count}</span></button>`)).join("")}</div>`;
 
-    const filtered = (d.repos || []).filter((r) => {
-      if (state.track && r.track !== state.track) return false;
-      if (state.person && !(r.authors_7d || []).some(matchPerson)) return false;
-      const lc = r.latest_commit || {};
-      return matchQuery(`${r.name} ${r.description} ${lc.headline || ""} ${(r.authors_7d || []).join(" ")}`);
-    });
+    const filtered = (d.repos || []).filter((r) => (!state.track || r.track === state.track) && (!state.person || (r.authors_7d || []).some(matchPerson)) && matchQuery(`${r.name} ${r.description} ${(r.latest_commit || {}).headline || ""} ${(r.authors_7d || []).join(" ")}`));
     const active = filtered.filter((r) => !r.is_quiet);
     const quiet = filtered.filter((r) => r.is_quiet);
     const byTrack = new Map();
-    active.forEach((r) => {
-      if (!byTrack.has(r.track)) byTrack.set(r.track, []);
-      byTrack.get(r.track).push(r);
-    });
+    active.forEach((r) => { if (!byTrack.has(r.track)) byTrack.set(r.track, []); byTrack.get(r.track).push(r); });
 
     const repoRow = (r) => {
-      const marks = [
-        r.is_shared ? '<span class="mark warn">公共</span>' : "",
-        !r.is_private ? '<span class="mark muted">公开</span>' : "",
-      ].filter(Boolean).join("");
-      const authList = r.authors_72h && r.authors_72h.length ? r.authors_72h : r.authors_7d || [];
-      const authHtml = authList.length ? authList.slice(0, 4).map(whoBtn).join("、") + (authList.length > 4 ? ` <span class="dim">+${authList.length - 4}</span>` : "") : '<span class="dim">-</span>';
-      const wip = [
-        r.open_pr_count ? `<span class="acc-txt">${r.open_pr_count} PR</span>` : "",
-        r.train_count ? `<span class="warn-txt">${r.train_count} 列车</span>` : "",
-        r.open_issue_count ? `<span class="dim">${r.open_issue_count} Issue</span>` : "",
-      ].filter(Boolean).join(" · ");
-      let latest = '<span class="dim">暂无提交</span>';
-      if (r.latest_commit && r.latest_commit.headline) {
-        const rel = r.latest_release ? `<span class="acc-txt mono">${esc(r.latest_release.tag)}</span> · ` : "";
-        latest = `${rel}${extLink(r.latest_commit.url, esc(r.latest_commit.headline))}<span class="subline">${esc(r.latest_commit.author)} · ${ago(r.latest_commit.committed_at)}</span>`;
-      } else if (r.latest_release) {
-        latest = extLink(r.latest_release.url, esc(r.latest_release.tag), "mono");
-      }
-      return `<tr>
-        <td class="repo-cell">${extLink(r.url, esc(r.name))}${marks}</td>
-        <td>${authHtml}</td>
-        <td class="nowrap" style="font-size:12.5px">${wip || '<span class="dim">-</span>'}</td>
-        <td class="title-cell">${latest}</td>
-      </tr>`;
+      const tags = [r.is_shared ? '<span class="tag-soft orange">公共</span>' : "", !r.is_private ? '<span class="tag-soft">公开</span>' : "", r.latest_release ? `<span class="tag-soft green mono">${esc(r.latest_release.tag)}</span>` : ""].filter(Boolean).join(" ");
+      const latest = r.latest_commit && r.latest_commit.headline ? `${esc(r.latest_commit.headline)} · ${esc(r.latest_commit.author)}` : "暂无提交";
+      const wip = [r.open_pr_count ? `<span class="blue-txt">${r.open_pr_count} PR</span>` : "", r.train_count ? `<span class="orange-txt">${r.train_count} 列车</span>` : "", r.open_issue_count ? `<span>${r.open_issue_count} Issue</span>` : ""].filter(Boolean).join(" · ");
+      const auth = (r.authors_72h && r.authors_72h.length ? r.authors_72h : r.authors_7d || []).slice(0, 3).map(whoBtn).join("、");
+      return `<div class="list-row padded"><div class="row-main"><div class="row-title" style="display:flex;align-items:center;gap:6px">${extLink(r.url, esc(r.name), "mono", r.description)}${tags}</div><div class="row-sub">${latest}</div></div><div class="row-end">${wip || auth || '<span class="dim">-</span>'}<span>${r.latest_commit ? ago(r.latest_commit.committed_at) : ""}</span></div></div>`;
     };
 
     const groupsHtml = (d.tracks || [])
       .filter((t) => byTrack.has(t.id) && byTrack.get(t.id).length)
-      .map((t) => `<div class="card scroll repo-group"><h3>${esc(t.name)} <small>${byTrack.get(t.id).length} 仓</small></h3><table class="t"><thead><tr><th>仓库</th><th>活跃人</th><th>在途</th><th>最新进展</th></tr></thead><tbody>${byTrack.get(t.id).map(repoRow).join("")}</tbody></table></div>`)
+      .map((t) => `<div class="group-label">${esc(t.name)} <small>${byTrack.get(t.id).length}</small></div><div class="card"><div class="list">${byTrack.get(t.id).map(repoRow).join("")}</div></div>`)
       .join("");
     const quietHtml = quiet.length
-      ? `<details class="fold-hint" data-k="repos-quiet"><summary>静默仓库（${quiet.length} 个，近 ${d.quiet_days} 天无推送且无 PR / 列车）</summary><div class="card scroll" style="margin-top:8px"><table class="t"><thead><tr><th>仓库</th><th>方向</th><th class="n">Issue</th><th>最新推送</th></tr></thead><tbody>${quiet.map((r) => `<tr><td class="repo-cell">${extLink(r.url, esc(r.name))}${!r.is_private ? '<span class="mark muted">公开</span>' : ""}</td><td class="dim nowrap">${esc(r.track_name)}</td><td class="n mono">${r.open_issue_count}</td><td class="dim">${r.pushed_at ? ago(r.pushed_at) : "空仓库"}</td></tr>`).join("")}</tbody></table></div></details>`
+      ? `<details class="disclosure standalone" data-k="repos-quiet"><summary>静默仓库（${quiet.length} 个，近 ${d.quiet_days} 天无推送）</summary><div class="card" style="margin-top:8px"><div class="list">${quiet.map((r) => `<div class="list-row padded"><div class="row-main"><div class="row-title">${extLink(r.url, esc(r.name), "mono")}</div><div class="row-sub">${esc(r.track_name)}</div></div><div class="row-end"><span>${r.open_issue_count ? r.open_issue_count + " Issue" : ""}</span><span>${r.pushed_at ? ago(r.pushed_at) : "空仓库"}</span></div></div>`).join("")}</div></div></details>`
       : "";
-    $("repos-body").innerHTML = (groupsHtml || '<div class="empty">当前筛选条件下没有活跃仓库。</div>') + quietHtml;
+    $("repos-body").innerHTML = (groupsHtml || '<div class="empty"><strong>没有匹配的活跃仓库</strong></div>') + quietHtml;
   }
 
   function bindDynamicEvents() {
-    document.querySelectorAll("[data-hotspot]").forEach((btn) => {
-      btn.onclick = () => {
-        const repo = btn.dataset.hotspot;
-        state.expandedHotspot = state.expandedHotspot === repo ? "" : repo;
-        renderPeopleTab(state.data);
-        bindDynamicEvents();
-      };
-    });
-    document.querySelectorAll("[data-person]").forEach((btn) => {
-      btn.onclick = () => {
-        const who = btn.dataset.person;
-        state.person = state.person.toLowerCase() === who.toLowerCase() ? "" : who;
-        render();
-      };
-    });
-    document.querySelectorAll("[data-jump-tab]").forEach((btn) => {
-      btn.onclick = () => {
-        if (btn.dataset.jumpPerson) state.person = btn.dataset.jumpPerson;
-        switchTab(btn.dataset.jumpTab, true);
-        render();
-      };
-    });
-    document.querySelectorAll("[data-task-filter]").forEach((btn) => {
-      btn.onclick = () => { state.taskFilter = btn.dataset.taskFilter; renderTasksTab(state.data); bindDynamicEvents(); };
-    });
-    document.querySelectorAll("[data-task-act]").forEach((btn) => {
-      btn.onclick = () => mutateTask(btn.dataset.taskId, btn.dataset.taskAct);
-    });
-    document.querySelectorAll("[data-dag-id]").forEach((node) => {
-      node.onclick = () => {
-        const tid = node.dataset.dagId;
-        state.highlightTaskId = state.highlightTaskId === tid ? "" : tid;
-        renderTasksTab(state.data);
-        bindDynamicEvents();
-        const row = document.querySelector(`[data-task-row="${CSS.escape(tid)}"]`);
-        if (row) row.scrollIntoView({ behavior: "smooth", block: "center" });
-      };
-    });
-    const tToggle = $("toggle-task-form");
-    if (tToggle) tToggle.onclick = () => { state.showTaskForm = !state.showTaskForm; renderTasksTab(state.data); bindDynamicEvents(); };
-    const tCancel = $("tf-cancel");
-    if (tCancel) tCancel.onclick = () => { state.showTaskForm = false; renderTasksTab(state.data); bindDynamicEvents(); };
-    const tForm = $("task-create-form");
-    if (tForm) tForm.addEventListener("submit", submitNewTask);
-
-    document.querySelectorAll("[data-issue-mode]").forEach((btn) => {
-      btn.onclick = () => { state.issueMode = btn.dataset.issueMode; state.issueExpand = false; renderQueueTab(state.data); bindDynamicEvents(); };
-    });
-    const sel = $("issue-repo-sel");
-    if (sel) sel.onchange = () => { state.issueRepo = sel.value; state.issueExpand = false; renderQueueTab(state.data); bindDynamicEvents(); };
-    const tb = $("toggle-issues");
-    if (tb) tb.onclick = () => { state.issueExpand = !state.issueExpand; renderQueueTab(state.data); bindDynamicEvents(); };
-    document.querySelectorAll("[data-track]").forEach((btn) => {
-      btn.onclick = () => { state.track = btn.dataset.track; renderReposTab(state.data); bindDynamicEvents(); };
-    });
+    document.querySelectorAll("[data-hotspot]").forEach((btn) => { btn.onclick = () => { state.expandedHotspot = state.expandedHotspot === btn.dataset.hotspot ? "" : btn.dataset.hotspot; renderPeopleTab(state.data); bindDynamicEvents(); }; });
+    document.querySelectorAll("[data-person]").forEach((btn) => { btn.onclick = () => { state.person = state.person.toLowerCase() === btn.dataset.person.toLowerCase() ? "" : btn.dataset.person; render(); }; });
+    document.querySelectorAll("[data-jump-tab]").forEach((btn) => { btn.onclick = () => { if (btn.dataset.jumpPerson) state.person = btn.dataset.jumpPerson; if (btn.dataset.jumpSub) state.queueSub = btn.dataset.jumpSub; switchTab(btn.dataset.jumpTab, true); render(); }; });
+    document.querySelectorAll("[data-task-filter]").forEach((btn) => { btn.onclick = () => { state.taskFilter = btn.dataset.taskFilter; renderTasksTab(state.data); bindDynamicEvents(); }; });
+    document.querySelectorAll("[data-task-act]").forEach((btn) => { btn.onclick = () => mutateTask(btn.dataset.taskId, btn.dataset.taskAct); });
+    document.querySelectorAll("[data-dag-id]").forEach((n) => { n.onclick = () => { state.highlightTaskId = state.highlightTaskId === n.dataset.dagId ? "" : n.dataset.dagId; renderTasksTab(state.data); bindDynamicEvents(); const r = document.querySelector(`[data-task-row="${CSS.escape(n.dataset.dagId)}"]`); if (r) r.scrollIntoView({ behavior: "smooth", block: "center" }); }; });
+    document.querySelectorAll("[data-qsub]").forEach((btn) => { btn.onclick = () => { state.queueSub = btn.dataset.qsub; renderQueueTab(state.data); bindDynamicEvents(); }; });
+    document.querySelectorAll("[data-issue-mode]").forEach((btn) => { btn.onclick = () => { state.issueMode = btn.dataset.issueMode; state.issueExpand = false; renderQueueTab(state.data); bindDynamicEvents(); }; });
+    const sel = $("issue-repo-sel"); if (sel) sel.onchange = () => { state.issueRepo = sel.value; state.issueExpand = false; renderQueueTab(state.data); bindDynamicEvents(); };
+    const tb = $("toggle-issues"); if (tb) tb.onclick = () => { state.issueExpand = !state.issueExpand; renderQueueTab(state.data); bindDynamicEvents(); };
+    document.querySelectorAll("[data-track]").forEach((btn) => { btn.onclick = () => { state.track = btn.dataset.track; renderReposTab(state.data); bindDynamicEvents(); }; });
   }
 
   function render() {
-    const d = state.data;
-    if (!d) return;
+    const d = state.data; if (!d) return;
     const openDetails = new Set([...document.querySelectorAll("details[open][data-k]")].map((el) => el.dataset.k));
-    updateHeaderSummary();
+    $("brand-name").textContent = d.org || "协同看板";
+    document.title = d.title || `${d.org} 协同看板`;
 
     const s = d.summary;
     const activeTasks = (s.task_ready || 0) + (s.task_in_progress || 0) + (s.task_blocked || 0);
     $("cnt-people").textContent = String(s.people_count || 0);
     $("cnt-tasks").textContent = activeTasks > 0 ? String(activeTasks) : "";
-    $("cnt-queue").textContent = `${s.open_pr_count || 0}·${s.open_issue_count || 0}`;
-    $("cnt-repos").textContent = `${s.repo_active}/${s.repo_total}`;
+    $("cnt-queue").textContent = s.open_pr_count ? String(s.open_pr_count) : "";
+    $("cnt-repos").textContent = String(s.repo_active || 0);
 
     if (state.person) {
       $("who-wrap").hidden = false;
-      $("who-wrap").innerHTML = `<span class="who-chip">${esc(state.person)} <button type="button" id="clear-who" aria-label="清除人物筛选">×</button></span>`;
+      $("who-wrap").innerHTML = `<span class="who-pill">${esc(state.person)} <button type="button" id="clear-who" aria-label="清除筛选">${ICON_X}</button></span>`;
       $("clear-who").onclick = () => { state.person = ""; render(); };
     } else {
       $("who-wrap").hidden = true;
@@ -2823,20 +2508,13 @@ query($org: String!) {
 
   async function refreshBoard(isManual) {
     if (state.loading) return;
-    if (!state.settings.token) {
-      showAuthView("");
-      return;
-    }
+    if (!state.settings.token) { showAuthView(""); return; }
     state.loading = true;
     state.lastError = "";
     const btn = $("refresh-btn");
+    btn.disabled = true; btn.classList.add("spin");
     const submitBtn = $("auth-submit");
-    btn.disabled = true;
-    btn.textContent = "拉取中…";
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = "连接中…";
-    }
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "连接中…"; }
     const t0 = Date.now();
     const { repo: cfgRepo, path: cfgPath } = parseConfigSpec(state.settings.configSpec);
 
@@ -2847,8 +2525,8 @@ query($org: String!) {
         configRepo: cfgRepo,
         configPath: cfgPath,
         onProgress: (msg) => {
-          $("auth-progress").textContent = msg;
-          $("auth-progress").hidden = false;
+          const ap = $("auth-progress");
+          if (ap && !$("auth-sec").hidden) { ap.textContent = msg; ap.hidden = false; }
         },
       });
       state.data = board;
@@ -2857,7 +2535,7 @@ query($org: String!) {
       state.lastError = "";
       showBoardView();
       render();
-      if (isManual) showToast(`已更新（${((Date.now() - t0) / 1000).toFixed(1)}s）`, false);
+      if (isManual) showToast(`已同步 · ${((Date.now() - t0) / 1000).toFixed(1)}s`, false);
     } catch (e) {
       state.lastError = String(e.message || e);
       if (!state.data || e.code === "INVALID_TOKEN") showAuthView(state.lastError);
@@ -2865,24 +2543,24 @@ query($org: String!) {
     } finally {
       state.loading = false;
       $("auth-progress").hidden = true;
-      btn.disabled = false;
-      btn.textContent = "↻ 刷新";
-      if (submitBtn) {
-        submitBtn.disabled = false;
-        submitBtn.textContent = "连接并加载看板";
-      }
-      updateHeaderSummary();
+      btn.disabled = false; btn.classList.remove("spin");
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "连接并打开看板"; }
     }
   }
 
   function boot() {
     initTheme();
-    document.querySelectorAll("[data-tab]").forEach((btn) => {
-      btn.onclick = () => switchTab(btn.dataset.tab, true);
-    });
-    window.addEventListener("hashchange", () => {
-      if (state.data) switchTab(initialTabFromHash(), false);
-    });
+    document.querySelectorAll("[data-tab]").forEach((btn) => { btn.onclick = () => switchTab(btn.dataset.tab, true); });
+    window.addEventListener("hashchange", () => { if (state.data) switchTab(initialTabFromHash(), false); });
+
+    document.querySelectorAll("[data-close-modal]").forEach((btn) => { btn.onclick = () => closeModal(btn.dataset.closeModal); });
+    document.querySelectorAll(".sheet-backdrop").forEach((bd) => { bd.addEventListener("click", (e) => { if (e.target === bd) bd.hidden = true; }); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeModal("settings-modal"); closeModal("task-modal"); } });
+
+    $("open-task-modal").onclick = () => openModal("task-modal");
+    $("settings-btn").onclick = () => openModal("settings-modal");
+    $("refresh-btn").onclick = () => refreshBoard(true);
+    $("task-create-form").addEventListener("submit", submitNewTask);
 
     $("auth-form").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -2893,43 +2571,44 @@ query($org: String!) {
         sessionOnly: $("in-session").checked,
         autoRefresh: $("in-autorefresh").checked,
       };
-      if (!state.settings.token) {
-        showAuthView("请粘贴你的 GitHub Personal Access Token。");
-        return;
-      }
+      if (!state.settings.token) { showAuthView("请粘贴 GitHub Personal Access Token。"); return; }
       saveSettings(state.settings);
       refreshBoard(true);
     });
 
-    $("auth-clear-btn").onclick = () => {
+    $("settings-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const nextTok = $("st-token").value.trim() || state.settings.token;
+      state.settings = {
+        org: $("st-org").value.trim() || DEFAULT_CONFIG.org,
+        configSpec: $("st-config").value.trim(),
+        token: nextTok,
+        sessionOnly: $("st-session").checked,
+        autoRefresh: $("st-autorefresh").checked,
+      };
+      saveSettings(state.settings);
+      closeModal("settings-modal");
+      refreshBoard(true);
+    });
+
+    $("logout-btn").onclick = () => {
       clearSettings();
       state.settings = Object.assign(loadSettings(), { token: "" });
       state.data = null;
       showAuthView("");
       showToast("已退出并清除 Token", false);
     };
-    $("back-to-board-btn").onclick = () => {
-      if (state.data) showBoardView();
-    };
-    $("settings-btn").onclick = () => showAuthView("");
-    $("refresh-btn").onclick = () => refreshBoard(true);
 
     let searchTimer = null;
     $("search").addEventListener("input", (e) => {
       clearTimeout(searchTimer);
       const val = e.target.value;
-      searchTimer = setTimeout(() => {
-        state.query = val;
-        render();
-      }, 100);
+      searchTimer = setTimeout(() => { state.query = val; render(); }, 100);
     });
 
     setInterval(() => {
       if (!state.data || !state.settings.autoRefresh || !state.settings.token) return;
-      if (document.hidden) {
-        state.pendingDeferredRefresh = true;
-        return;
-      }
+      if (document.hidden) { state.pendingDeferredRefresh = true; return; }
       if (Date.now() - state.lastRefreshOkAt >= AUTO_REFRESH_MS) refreshBoard(false);
     }, 30000);
 
