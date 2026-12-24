@@ -1904,6 +1904,11 @@ query($org: String!) {
       const helping = Array.isArray(t.raw?.helpers) && t.raw.helpers.some(mine);
       const watching = Array.isArray(t.raw?.watchers) && t.raw.watchers.some(mine);
       if (!mine(t.owner) && !helping && !watching) continue;
+      const report = agentReport(t);
+      if (report?.attention && mine(t.owner)) {
+        rows.push({ rank: 0, label: report.name + " · " + report.label, title: t.id + " " + t.subject, task: t.id });
+        continue;
+      }
       const waiting = t.unmet_blockers?.length;
       rows.push({ rank: waiting ? 0 : 3, label: waiting ? "等待 " + t.unmet_blockers.join(", ") : mine(t.owner) ? "我的任务" : helping ? "我在协助" : "我关注的",
         title: t.id + " " + t.subject, task: t.id });
@@ -1987,7 +1992,16 @@ query($org: String!) {
     return { incomplete, matches };
   }
 
+  function agentReport(t) {
+    const a = t.raw?.agent;
+    if (t.status !== "in_progress" || !a?.name) return null;
+    const labels = { running: "执行中", waiting: "等待输入", review: "待验收", failed: "执行失败", handoff: "交接人工" };
+    return { ...a, label: Object.hasOwn(labels, a.state) ? labels[a.state] : "未知状态",
+      attention: ["waiting", "review", "failed", "handoff"].includes(a.state) };
+  }
+
   const exported = {
+    agentReport,
     fileOverlap, OVERLAP_QUERY,
     appendTaskSource,
     supportUpdate,
@@ -2472,6 +2486,7 @@ query($org: String!) {
       Object.assign(taskJson, patch);
       msg = `task(${taskId}): ${action} @${me}`;
     }
+    if (action === "done" || action === "release" || action === "claim") delete taskJson.agent;
     state.taskBusy = taskId; renderTasksTab(d); bindDynamicEvents();
     try {
       await writeTaskFile({ token: state.settings.token, org: d.org, repo: d.config_repo, branch: d.config_branch || "main", dir: d.tasks_dir || "tasks", task: taskJson, sha: existing.sha || "", message: msg });
@@ -2539,6 +2554,14 @@ query($org: String!) {
         const mine = identityMatcher(me, d.viewer_alias);
         const owner = mine(t.owner);
         const member = list => Array.isArray(list) && list.some(mine);
+        const report = agentReport(t);
+        const progress = report ? `<div class="row-sub">
+          <span class="tag-soft ${report.attention ? "orange" : "blue"}">${esc(report.name)} · ${esc(report.label)}</span>
+          ${report.machine ? `<span class="mono">${esc(report.machine)}</span>` : ""}
+          <span>${esc(report.message)}</span>
+          ${report.artifact ? extLink(report.artifact, "查看产物") : ""}
+          <span class="dim" title="${esc(report.reported_at)}">上次上报 · ${ago(report.reported_at)}</span>
+        </div>` : "";
         const helpers = Array.isArray(t.raw?.helpers) ? t.raw.helpers : [];
         const active = !["completed", "cancelled"].includes(t.status);
         const help = active && t.raw?.help ? `<div class="row-sub"><span class="orange-txt">求助 · ${esc(t.raw.help)}</span>
@@ -2556,7 +2579,7 @@ query($org: String!) {
           if (t.effective_status === "ready") acts = `<button type="button" class="pill-btn sm"${dis} data-task-act="claim" data-task-id="${esc(t.id)}">认领</button>`;
           else if (t.effective_status === "in_progress") acts = `<button type="button" class="pill-btn sm primary"${dis} data-task-act="done" data-task-id="${esc(t.id)}">完成</button><button type="button" class="pill-btn sm"${dis} data-task-act="release" data-task-id="${esc(t.id)}">释放</button>`;
         }
-        return `<div class="list-row padded${state.highlightTaskId === t.id ? " hl" : ""}" data-task-row="${esc(t.id)}"><span class="dot ${dot}"></span><div class="row-main"><div class="row-title">${esc(t.subject)}</div><div class="row-sub">${chips}</div>${help}${support ? `<div class="row-sub">${support}</div>` : ""}</div><div class="row-end"><span class="${dot === "orange" ? "orange-txt" : dot === "blue" ? "blue-txt" : "dim"}">${t.owner ? whoBtn(t.owner) : esc(stTxt)}</span>${acts}<span>${ago(t.updated_at)}</span></div></div>`;
+        return `<div class="list-row padded${state.highlightTaskId === t.id ? " hl" : ""}" data-task-row="${esc(t.id)}"><span class="dot ${dot}"></span><div class="row-main"><div class="row-title">${esc(t.subject)}</div><div class="row-sub">${chips}</div>${progress}${help}${support ? `<div class="row-sub">${support}</div>` : ""}</div><div class="row-end"><span class="${dot === "orange" ? "orange-txt" : dot === "blue" ? "blue-txt" : "dim"}">${t.owner ? whoBtn(t.owner) : esc(stTxt)}</span>${acts}<span>${ago(t.updated_at)}</span></div></div>`;
       };
       $("tasks-body").innerHTML = buildDagSvg(allTasks.filter(matches))
         + (filtered.length ? `<div class="card"><div class="list">${filtered.map(renderRow).join("")}</div></div>` : '<div class="empty">当前筛选条件下没有匹配任务。</div>')
