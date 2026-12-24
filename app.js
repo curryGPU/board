@@ -2294,6 +2294,7 @@ query($org: String!) {
 
   function showAuthView(errorMsg) {
     notifyChanges(null,null);
+    $("wall").close();
     $("commands").close();
     $("drawer").close();
     closeModal("settings-modal");
@@ -2989,6 +2990,7 @@ query($org: String!) {
       showBoardView();
       render();
       notifyChanges(previous,board);
+      if ($("wall").open) renderWall();
       if (initial) linkedDetail();
       else if ($("drawer").open) showDetail(trail.at(-1),false);
       if (isManual) showToast(`已同步 · ${((Date.now() - t0) / 1000).toFixed(1)}s`, false);
@@ -3004,6 +3006,7 @@ query($org: String!) {
       } else if (!state.data || (e && e.code === "INVALID_TOKEN")) {
         showAuthView(msg);
       } else {
+        if ($("wall").open) renderWall();
         showToast("刷新失败：" + msg, true);
       }
     } finally {
@@ -3124,10 +3127,27 @@ query($org: String!) {
     for (const event of ["scroll","resize","keydown","pointerdown","blur"]) window.addEventListener(event,hide,true);
   }
 
+  function renderWall() {
+    const d=state.data;
+    if (!d) return;
+    const s=d.summary;
+    const metrics=[["活跃成员",s.people_count],["待合 PR",s.open_pr_count],["未认领 Issue",d.issues_summary?.unassigned],["阻塞任务",s.task_blocked]];
+    const tasks=(d.task_board?.tasks || []).filter(t=>!["completed","cancelled"].includes(t.effective_status));
+    const prs=[...d.prs].sort((a,b)=>Number(["FAILURE","ERROR"].includes(b.ci_state))-Number(["FAILURE","ERROR"].includes(a.ci_state)));
+    const row=(title,meta)=>`<div class="wall-row"><b>${esc(title)}</b><small>${esc(meta)}</small></div>`;
+    $("wall-sync").textContent=(state.lastError?"刷新失败 · ":"")+"上次更新 "+new Date(state.lastRefreshOkAt).toLocaleTimeString();
+    $("wall-grid").innerHTML=`<div class="metrics">${metrics.map(([label,n])=>`<div class="card">${label}<strong>${esc(n ?? "—")}</strong></div>`).join("")}</div>
+      <div class="wall-cols"><section><h2>跨仓任务 · ${tasks.length}</h2>
+      ${tasks.map(t=>row(t.id+" · "+t.subject,[t.owner || "未认领",t.unmet_blockers?.length?"等待 "+t.unmet_blockers.join("、"):t.raw?.awaiting_review?"待验收":t.effective_status==="ready"?"可认领":agentReport(t)?.label || "推进中"].join(" · "))).join("") || "暂无未完成任务"}</section>
+      <section><h2>开放 PR · ${prs.length}</h2>
+      ${prs.map(x=>row(x.title,[x.repo+" #"+x.number,x.author,x.ci_state].filter(Boolean).join(" · "))).join("") || "当前没有开放 PR"}</section></div>`;
+  }
+
   function setupCommands() {
     const dialog = $("commands"), input = $("command-input"), list = $("command-list");
     let selected=0, results=[], recent=[];
     const actions = {
+      w:["团队大屏",()=>{ renderWall(); $("wall").showModal(); }],
       n:["新建任务",()=>openModal("task-modal")],
       m:["与我有关",()=>{
         state.person=state.query=state.inboxGroup=$("search").value="";
@@ -3163,6 +3183,9 @@ query($org: String!) {
       if (!state.data || document.querySelector("dialog[open], .sheet-backdrop:not([hidden])")) return;
       input.value=""; draw(); dialog.showModal(); input.focus();
     }
+    $("wall-open").onclick=actions.w[1];
+    $("wall-refresh").onclick=()=>refreshBoard(true);
+    $("wall-close").onclick=()=>$("wall").close();
     $("command-open").onclick=open;
     input.oninput=draw;
     list.onclick=e=>{
