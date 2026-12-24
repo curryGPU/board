@@ -19,7 +19,7 @@ This public repository contains **only an empty static UI shell** (`index.html`,
 
 1. Open https://currygpu.github.io/board/.
 2. Create a Classic PAT with scopes `repo`, `read:org`, and optionally `read:project` (or copy from `gh auth token`).
-3. Paste the token and click **连接并打开看板**.
+3. Paste the token and click **登录看板**. The organization defaults to curryGPU. Use **高级设置** to override it. With **在此浏览器记住我** enabled, the browser restores the saved connection on startup. Uncheck it for a single tab session.
 
 Optional URL query parameters:
 - `?org=<org-name>` — override the default organization.

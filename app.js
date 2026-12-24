@@ -2129,7 +2129,7 @@ query($org: String!) {
   function readQueryDefaults() {
     const sp = new URLSearchParams(window.location.search || "");
     return {
-      org: sp.get("org") || DEFAULT_CONFIG.org,
+      org: sp.get("org")?.trim() || DEFAULT_CONFIG.org,
       configSpec: sp.get("config") !== null ? sp.get("config") : `${DEFAULT_CONFIG.config_repo}:${DEFAULT_CONFIG.config_path}`,
     };
   }
@@ -2140,7 +2140,9 @@ query($org: String!) {
     try {
       const raw = window.sessionStorage.getItem(STORAGE_KEY) || window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaults;
-      return Object.assign({}, defaults, JSON.parse(raw));
+      const saved = Object.assign({}, defaults, JSON.parse(raw));
+      saved.org = String(saved.org || "").trim() || defaults.org;
+      return saved;
     } catch (_) {
       return defaults;
     }
@@ -2314,7 +2316,9 @@ query($org: String!) {
     $("in-org").value = state.settings.org || DEFAULT_CONFIG.org;
     $("in-config").value = state.settings.configSpec !== undefined ? state.settings.configSpec : `${DEFAULT_CONFIG.config_repo}:${DEFAULT_CONFIG.config_path}`;
     $("in-token").value = state.settings.token || "";
-    $("in-session").checked = Boolean(state.settings.sessionOnly);
+    $("remember-login").checked = !state.settings.sessionOnly;
+    $("login-org").textContent = $("in-org").value;
+    $("auth-form").hidden = false;
     $("in-autorefresh").checked = Boolean(state.settings.autoRefresh);
 
     const errBox = $("auth-err");
@@ -2330,6 +2334,7 @@ query($org: String!) {
   function showBoardView() {
     $("auth-sec").hidden = true;
     $("board-root").hidden = false;
+    $("in-token").value = "";
     $("nav-tabs-wrap").hidden = false;
     $("search-wrap").hidden = false;
     $("refresh-btn").hidden = false;
@@ -2960,7 +2965,12 @@ query($org: String!) {
     state.settings.token = san.token;
     state.loading = true;
     const requestSettings=state.settings;
-    $("loading-preview").hidden=!!state.data;
+    if (!$("auth-sec").hidden) {
+      $("login-org").textContent = state.settings.org;
+      $("auth-form").hidden = true;
+      $("auth-err").hidden = true;
+      $("loading-preview").hidden = false;
+    }
     $("board-root").setAttribute("aria-busy","true");
     for (const id of ["wall-refresh","retry","settings-save"]) $(id).disabled=true;
     state.lastError = "";
@@ -3012,7 +3022,7 @@ query($org: String!) {
       if (options.rollbackSettings && state.data) {
         state.settings = options.rollbackSettings;
         showToast("保存并刷新失败：" + msg, true);
-      } else if (!state.data || (e && e.code === "INVALID_TOKEN")) {
+      } else if (!$("auth-sec").hidden || !state.data || (e && e.code === "INVALID_TOKEN")) {
         showAuthView(msg);
       } else {
         if ($("wall").open) renderWall();
@@ -3029,7 +3039,7 @@ query($org: String!) {
       for (const id of ["wall-refresh","retry","settings-save"]) $(id).disabled=false;
       $("auth-progress").hidden = true;
       btn.disabled = false; btn.classList.remove("spin");
-      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "连接并打开看板"; }
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "登录看板"; }
     }
   }
 
@@ -3335,6 +3345,9 @@ query($org: String!) {
     $("refresh-btn").onclick = () => refreshBoard(true);
     $("task-create-form").addEventListener("submit", submitNewTask);
 
+    $("in-org").oninput = () => {
+      $("login-org").textContent = $("in-org").value.trim() || DEFAULT_CONFIG.org;
+    };
     $("auth-form").addEventListener("submit", (e) => {
       e.preventDefault();
       const rawTok = $("in-token").value;
@@ -3343,7 +3356,7 @@ query($org: String!) {
         org: $("in-org").value.trim() || DEFAULT_CONFIG.org,
         configSpec: $("in-config").value.trim(),
         token: san.token,
-        sessionOnly: $("in-session").checked,
+        sessionOnly: !$("remember-login").checked,
         autoRefresh: $("in-autorefresh").checked,
       };
       if (!san.token) { showAuthView(san.error); return; }
