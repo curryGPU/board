@@ -851,3 +851,22 @@ details.disclosure > summary:hover { color: var(--blue); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* Keep actionable metadata visible even on narrow task and queue rows. */
+.toast { top:auto; bottom:calc(18px + env(safe-area-inset-bottom)); width:max-content; max-width:90vw; overflow-wrap:anywhere; border-radius:16px; }
+.row-sub { flex-wrap:wrap; white-space:normal; overflow:visible; overflow-wrap:anywhere; }
+.row-sub > * { max-width:100%; }
+.row-sub .repo-chip { white-space:normal; }
+@media (max-width: 640px) {
+  .list-row { flex-wrap:wrap; gap:7px; }
+  .list-row .row-main { flex:1 1 60%; gap:6px; }
+  .row-title, .row-link-btn { white-space:normal; overflow-wrap:anywhere; text-align:left; }
+  .row-end { flex-wrap:wrap; margin-left:auto; max-width:100%; }
+  .list-row.padded .row-end { width:100%; padding-left:14px; }
+  .row-end, .row-sub { color:var(--label-2); }
+  .pill-btn.sm { min-height:34px; font-size:12px; }
+  .view-head { flex-wrap:wrap; gap:8px; }
+  .seg-btn { padding-inline:5px; }
+  .search-box input, .search-box input:focus { width:clamp(88px, 30vw, 140px); }
+  .list-row { scroll-margin-top:120px; }
+}
