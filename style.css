@@ -953,3 +953,12 @@ details.disclosure > summary:hover { color: var(--blue); }
 .lanes .row-end { padding:0; margin:10px 0 0; flex-wrap:wrap; }
 .move-actions { display:flex; gap:5px; flex-wrap:wrap; padding:0 10px 12px; }
 .move-actions:empty { display:none; }
+
+body[data-density=compact] .card-grid { gap:10px; }
+body[data-density=compact] .card-pad { padding:12px; }
+body[data-density=compact] .list-row { padding-block:6px; }
+body[data-density=compact] .metrics button { padding:8px 12px; }
+body[data-density=compact] .metrics strong { display:inline; margin-left:12px; font-size:18px; }
+body[data-density=compact] .quick-actions { margin-top:4px; }
+#layout-status { color:var(--label-2); font-size:12px; }
+#settings-modal .sheet { max-height:90dvh; overflow:auto; }
