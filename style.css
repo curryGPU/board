@@ -975,3 +975,14 @@ body[data-density=compact] .quick-actions { margin-top:4px; }
 .wall-row { padding:.8em 0; border-top:1px solid var(--sep); overflow-wrap:anywhere; }
 .wall-row small { display:block; color:var(--label-2); margin-top:.35em; }
 @media(max-width:640px) { .wall-cols { grid-template-columns:1fr; } }
+
+#loading-preview i { display:block; background:var(--fill); height:12px; border-radius:8px; margin:10px auto; }
+#loading-preview i:nth-child(2) { width:80%; }
+#loading-preview i:last-child { width:60%; }
+@media(prefers-reduced-motion:no-preference) {
+  #loading-preview { animation:fadeIn .8s alternate infinite; }
+}
+#stale { margin:0 0 18px; padding:14px; border-radius:14px; background:var(--orange-soft); overflow-wrap:anywhere; }
+#stale summary { font-size:13px; cursor:pointer; margin-top:8px; }
+#retry { margin-left:10px; }
+.empty [data-clear-filters] { margin-top:6px; }

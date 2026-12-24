@@ -2464,7 +2464,7 @@ query($org: String!) {
 
     const list = (d.people || []).filter((p) => matchPerson(p.login) && matchQuery([p.login, ...(p.repos || []), ...(p.tasks || []).map((t) => `${t.id} ${t.subject}`), ...(p.prs || []).map((x) => `${x.repo} #${x.number} ${x.title}`), ...(p.trains || []).map((x) => `${x.branch} ${x.headline}`), ...(p.recent_main || []).map((x) => `${x.repo} ${x.latest_headline}`)].join(" ")));
     if (!list.length) {
-      $("people-body").innerHTML = '<div class="empty"><strong>没有匹配成员</strong>调整搜索词或清除筛选后再试。</div>';
+      $("people-body").innerHTML = '<div class="empty"><strong>没有匹配成员</strong>调整搜索词或清除筛选后再试。 <button class="pill-btn sm" data-clear-filters>清除筛选</button></div>';
       return;
     }
 
@@ -2628,7 +2628,7 @@ query($org: String!) {
 
     if (tb.status === "empty" || tb.status === "disabled") {
       $("task-controls").innerHTML = "";
-      $("tasks-body").innerHTML = `<div class="empty"><strong>暂无跨仓任务</strong>只为跨仓、有前后依赖或易撞车的任务建卡。点击右上角「新建任务」或使用 CLI <code>bin/curry-task create</code>。</div>`;
+      $("tasks-body").innerHTML = `<div class="empty"><strong>暂无跨仓任务</strong>可从 PR 或 Issue 转为任务，或用 CLI 创建。</div>`;
     } else {
       $("task-controls").innerHTML = `<div class="segmented">${[["active", "未完成", activeCount], ["ready", "可认领", c.ready || 0], ["in_progress", "推进中", c.in_progress || 0], ["blocked", "被阻塞", c.blocked || 0]].map(([k, lbl, cnt]) => `<button type="button" class="seg-btn${state.taskFilter === k ? " on" : ""}" data-task-filter="${k}">${lbl}<span class="cnt">${cnt}</span></button>`).join("")}</div>`;
       const allTasks = tb.tasks || [];
@@ -2685,7 +2685,7 @@ query($org: String!) {
       $("task-controls").innerHTML = viewSwitch + (state.taskView==="board" ? "" : $("task-controls").innerHTML);
       const graph = state.taskView==="dag" ? buildDagSvg(allTasks.filter(matches)) || '<p class="dim">当前任务之间暂无依赖</p>' : "";
       $("tasks-body").innerHTML = graph
-        + (filtered.length ? `<div class="card"><div class="list">${filtered.map(renderRow).join("")}</div></div>` : '<div class="empty">当前筛选条件下没有匹配任务。</div>')
+        + (filtered.length ? `<div class="card"><div class="list">${filtered.map(renderRow).join("")}</div></div>` : '<div class="empty">当前筛选条件下没有匹配任务。 <button class="pill-btn sm" data-clear-filters>清除筛选</button></div>')
         + (doneMatches.length ? `<details class="disclosure standalone" data-k="tasks-done"><summary>已完成 / 已取消（${doneMatches.length} 项）</summary><div class="card" style="margin-top:8px"><div class="list">${doneMatches.map(renderRow).join("")}</div></div></details>` : "");
 
       if (state.taskView==="board") {
@@ -2789,7 +2789,7 @@ query($org: String!) {
             const ci = pr.ci_state === "SUCCESS" ? '<span class="green-txt">通过</span>' : pr.ci_state === "FAILURE" || pr.ci_state === "ERROR" ? '<span class="red-txt">失败</span>' : pr.ci_state === "PENDING" ? '<span class="blue-txt">运行中</span>' : "";
             return `<div class="list-row padded"><span class="dot ${pr.is_draft ? "" : "blue"}"></span><div class="row-main"><div class="row-title">${extLink(pr.url, esc(pr.title))}</div><div class="row-sub">${sub}${detailBtn("pr/"+pr.repo+"/"+pr.number)}${createButton("pr", pr)}</div></div><div class="row-end">${ci}${whoBtn(pr.author)}<span>${ago(pr.updated_at)}</span></div></div>`;
           }).join("")}</div></div>`
-        : '<div class="empty"><strong>没有待合 PR</strong>当前筛选条件下 PR 队列为空。</div>';
+        : '<div class="empty"><strong>没有待合 PR</strong>当前筛选条件下 PR 队列为空。 <button class="pill-btn sm" data-clear-filters>清除筛选</button></div>';
     } else if (state.queueSub === "trains") {
       $("queue-body").innerHTML = trains.length
         ? `<div class="card"><div class="list">${trains.map((tr) => `<div class="list-row padded"><span class="dot orange"></span><div class="row-main"><div class="row-title">${extLink(tr.url, esc(tr.branch), "mono")}${tr.cross_repo ? ` <span class="tag-soft orange">跨 ${tr.repos.length} 仓</span>` : ""}</div><div class="row-sub">${tr.repos.map((r) => `<span class="repo-chip">${esc(r)}</span>`).join("")}<span>${esc(tr.headline)}</span></div></div><div class="row-end">${whoBtn(tr.author)}<span>${ago(tr.updated_at)}</span></div></div>`).join("")}</div></div>`
@@ -2803,7 +2803,7 @@ query($org: String!) {
             const assignee = iss.assignees.length ? iss.assignees.map(whoBtn).join("、") : '<span class="orange-txt">未认领</span>';
             return `<div class="list-row padded"><span class="dot ${iss.assignees.length ? "green" : "orange"}"></span><div class="row-main"><div class="row-title">${extLink(iss.url, esc(iss.title))}</div><div class="row-sub">${sub}${detailBtn("issue/"+iss.repo+"/"+iss.number)}${createButton("issue", iss)}</div></div><div class="row-end">${assignee}<span>${ago(iss.updated_at)}</span></div></div>`;
           }).join("")}</div></div>${more}`
-        : '<div class="empty"><strong>没有匹配的开放 Issue</strong></div>';
+        : '<div class="empty"><strong>没有匹配的开放 Issue</strong> <button class="pill-btn sm" data-clear-filters>清除筛选</button></div>';
     }
   }
 
@@ -2834,7 +2834,7 @@ query($org: String!) {
     const quietHtml = quiet.length && layout.quiet!=="hide"
       ? `<details class="disclosure standalone" data-k="repos-quiet"><summary>静默仓库（${quiet.length} 个，近 ${d.quiet_days} 天无推送）</summary><div class="card" style="margin-top:8px"><div class="list">${quiet.map((r) => `<div class="list-row padded"><div class="row-main"><div class="row-title">${extLink(r.url, esc(r.name), "mono")}</div><div class="row-sub">${esc(r.track_name)}</div></div><div class="row-end"><span>${r.open_issue_count ? r.open_issue_count + " Issue" : ""}</span><span>${r.pushed_at ? ago(r.pushed_at) : "空仓库"}</span></div></div>`).join("")}</div></div></details>`
       : "";
-    $("repos-body").innerHTML = (groupsHtml || '<div class="empty"><strong>没有匹配的活跃仓库</strong></div>') + quietHtml;
+    $("repos-body").innerHTML = (groupsHtml || '<div class="empty"><strong>没有匹配的活跃仓库</strong> <button class="pill-btn sm" data-clear-filters>清除筛选</button></div>') + quietHtml;
   }
 
   function bindDynamicEvents() {
@@ -2956,12 +2956,15 @@ query($org: String!) {
     }
     state.settings.token = san.token;
     state.loading = true;
+    const requestSettings=state.settings;
+    $("loading-preview").hidden=!!state.data;
+    $("board-root").setAttribute("aria-busy","true");
+    for (const id of ["wall-refresh","retry","settings-save"]) $(id).disabled=true;
     state.lastError = "";
     const btn = $("refresh-btn");
     btn.disabled = true; btn.classList.add("spin");
     const submitBtn = $("auth-submit");
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "连接中…"; }
-    const t0 = Date.now();
     const { repo: cfgRepo, path: cfgPath } = parseConfigSpec(state.settings.configSpec);
 
     try {
@@ -2975,6 +2978,8 @@ query($org: String!) {
           if (ap && !$("auth-sec").hidden) { ap.textContent = msg; ap.hidden = false; }
         },
       });
+      if (requestSettings!==state.settings) return;
+      $("stale").hidden=true;
       const previous = state.data;
       const initial = !previous;
       if (initial) {
@@ -2993,8 +2998,9 @@ query($org: String!) {
       if ($("wall").open) renderWall();
       if (initial) linkedDetail();
       else if ($("drawer").open) showDetail(trail.at(-1),false);
-      if (isManual) showToast(`已同步 · ${((Date.now() - t0) / 1000).toFixed(1)}s`, false);
+      btn.title="上次更新 · "+new Date(state.lastRefreshOkAt).toLocaleTimeString();
     } catch (e) {
+      if (requestSettings!==state.settings) return;
       let msg = String((e && e.message) || e);
       if (e instanceof TypeError) {
         msg += "（如刚刚更新过页面，请按 Cmd+Shift+R / Ctrl+Shift+R 强制刷新页面）";
@@ -3007,10 +3013,17 @@ query($org: String!) {
         showAuthView(msg);
       } else {
         if ($("wall").open) renderWall();
-        showToast("刷新失败：" + msg, true);
+        $("stale").hidden=false;
+        $("stale-message").textContent="同步失败 · 当前显示 "+new Date(state.lastRefreshOkAt).toLocaleString()+" 的数据";
+        $("stale-reason").textContent=msg;
       }
     } finally {
+      // refreshBoard is single-flight. Logout and rollback can replace settings,
+      // but only this call can release the loading lock.
       state.loading = false;
+      $("loading-preview").hidden=true;
+      $("board-root").setAttribute("aria-busy","false");
+      for (const id of ["wall-refresh","retry","settings-save"]) $(id).disabled=false;
       $("auth-progress").hidden = true;
       btn.disabled = false; btn.classList.remove("spin");
       if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "连接并打开看板"; }
@@ -3261,6 +3274,14 @@ query($org: String!) {
   }
 
   function boot() {
+    $("retry").onclick=()=>refreshBoard(true);
+    $("board-root").addEventListener("click",e=>{
+      if (!e.target.closest("[data-clear-filters]")) return;
+      state.query=state.person=state.track=state.issueRepo=$("search").value="";
+      state.issueMode="all";
+      state.taskFilter="active";
+      render();
+    });
     $("layout-save").onclick=()=>{
       for (const key of Object.keys(layoutOptions)) layout[key]=$("layout-"+key).value;
       document.body.dataset.density=layout.density;
