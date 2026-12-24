@@ -69,3 +69,12 @@ test("radar only counts distinct authors and flags missing data", () => {
   assert.ok(board.fileOverlap({totalCount:1,nodes:[big]}).incomplete);
   assert.throws(()=>board.fileOverlap(null));
 });
+
+test("agent reports surface to the human owner until release", () => {
+  const t = {owner:"me", status:"in_progress", raw:{agent:{name:"Runner",state:"review"}}};
+  assert.equal(board.personalInbox({viewer_login:"me",task_board:{tasks:[t]}})[0].label,"Runner · 待验收");
+  t.raw.agent.state = "running";
+  assert.equal(board.agentReport(t).attention,false);
+  t.status = "pending";
+  assert.equal(board.agentReport(t),null);
+});
