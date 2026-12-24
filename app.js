@@ -2952,7 +2952,49 @@ query($org: String!) {
     if (id && state.data) showDetail(id);
   }
 
+  function setupPreview() {
+    const tip = document.createElement("div");
+    tip.id = "quick-preview";
+    tip.hidden = true;
+    tip.setAttribute("role","tooltip");
+    document.body.append(tip);
+    const selector = "[data-detail], [data-person], [data-inbox-task], #queue-body .row-title a, #people-body .row-title a";
+    let timer, anchor;
+    function hide() {
+      clearTimeout(timer);
+      tip.hidden = true;
+      tip.replaceChildren();
+      anchor?.removeAttribute("aria-describedby");
+      anchor = null;
+    }
+    function schedule(e) {
+      const el = e.target.closest?.(selector);
+      if (!el || el.closest("dialog") || el === anchor || e.pointerType === "touch") return;
+      hide();
+      anchor = el;
+      timer = setTimeout(() => {
+        if (!el.isConnected || !state.data || !el.getClientRects().length) return hide();
+        const {detail,person,inboxTask} = el.dataset;
+        const id = detail || (person ? "person/"+person : inboxTask ? "task/"+inboxTask : "");
+        const entry = catalog(state.data).find(x=>id ? x.id===id : el.href && x.url===el.href);
+        if (!entry) return hide();
+        tip.innerHTML = `<b>${esc(entry.title)}</b><p>${entry.lines.slice(0,3).map(esc).join(" · ")}</p>`;
+        tip.hidden=false;
+        el.setAttribute("aria-describedby",tip.id);
+        const r=el.getBoundingClientRect();
+        tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-8,r.left))+"px";
+        tip.style.top=Math.max(8,r.bottom+tip.offsetHeight+12<innerHeight ? r.bottom+6 : r.top-tip.offsetHeight-6)+"px";
+      },350);
+    }
+    for (const event of ["pointerover","pointermove","focusin"]) document.addEventListener(event,schedule);
+    for (const event of ["pointerout","focusout"]) document.addEventListener(event,e=>{
+      if (anchor?.contains(e.target) && !anchor.contains(e.relatedTarget)) hide();
+    });
+    for (const event of ["scroll","resize","keydown","pointerdown","blur"]) window.addEventListener(event,hide,true);
+  }
+
   function boot() {
+    setupPreview();
     document.addEventListener("click", e => {
       const btn = e.target.closest("[data-detail]");
       if (btn && state.data) showDetail(btn.dataset.detail);

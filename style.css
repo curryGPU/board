@@ -915,3 +915,6 @@ details.disclosure > summary:hover { color: var(--blue); }
   .metrics button { display:flex; align-items:center; justify-content:space-between; padding:9px 12px; font-size:13px; }
   .metrics strong { margin:0; font-size:20px; }
 }
+
+#quick-preview { position:fixed; z-index:85; width:min(310px,90vw); padding:14px; background:var(--surface); color:var(--label); border:1px solid var(--sep); border-radius:13px; box-shadow:var(--shadow-sheet); pointer-events:none; font-size:14px; overflow-wrap:anywhere; max-height:38vh; overflow:hidden; animation:fadeIn .14s ease; }
+#quick-preview p { margin:7px 0 0; color:var(--label-2); font-size:13px; }
