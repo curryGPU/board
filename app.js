@@ -2117,7 +2117,7 @@ query($org: String!) {
     const [fg, bg] = AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
     const parts = s.split(/[\s._-]+/).filter(Boolean);
     const initials = (parts.length >= 2 ? parts[0][0] + parts[1][0] : s.slice(0, 2)).toUpperCase();
-    return `<div class="avatar" style="color:${fg};background:${bg}" aria-hidden="true">${esc(initials)}</div>`;
+    return `<div class="avatar" style="--avatar-ink:${fg};background:${bg}" aria-hidden="true">${esc(initials)}</div>`;
   }
 
   const VALID_TABS = new Set(["people", "tasks", "queue", "repos"]);
@@ -2201,6 +2201,7 @@ query($org: String!) {
       cur === "dark" ||
       (!cur && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
     $("theme-btn").innerHTML = isDark ? ICON_SUN : ICON_MOON;
+    $("theme-btn").setAttribute("aria-label",isDark?"切换为浅色":"切换为深色");
     $("theme-btn").title = isDark ? "切换为浅色" : "切换为深色";
   }
 
@@ -2210,6 +2211,7 @@ query($org: String!) {
       if (saved === "light" || saved === "dark") document.documentElement.dataset.theme = saved;
     } catch (_) {}
     syncThemeIcon();
+    window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change",syncThemeIcon);
     $("theme-btn").onclick = () => {
       const cur = document.documentElement.dataset.theme;
       const sysDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -2264,6 +2266,7 @@ query($org: String!) {
   }
   let layout=readLayout();
   function populateSettingsModal() {
+    $("layout-status").textContent="";
     for (const [key,choices] of Object.entries(layoutOptions)) {
       const select=$("layout-"+key);
       select.replaceChildren(...Object.entries(choices).map(([value,label])=>new Option(label,value)));
@@ -3282,6 +3285,12 @@ query($org: String!) {
       state.taskFilter="active";
       render();
     });
+    $("system-theme").onclick=()=>{
+      delete document.documentElement.dataset.theme;
+      try { localStorage.removeItem(THEME_KEY); } catch {}
+      syncThemeIcon();
+      $("layout-status").textContent="外观已跟随系统";
+    };
     $("layout-save").onclick=()=>{
       for (const key of Object.keys(layoutOptions)) layout[key]=$("layout-"+key).value;
       document.body.dataset.density=layout.density;
