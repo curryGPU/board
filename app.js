@@ -2231,6 +2231,7 @@ query($org: String!) {
   }
 
   function showAuthView(errorMsg) {
+    $("commands").close();
     $("drawer").close();
     closeModal("settings-modal");
     closeModal("task-modal");
@@ -2993,7 +2994,77 @@ query($org: String!) {
     for (const event of ["scroll","resize","keydown","pointerdown","blur"]) window.addEventListener(event,hide,true);
   }
 
+  function setupCommands() {
+    const dialog = $("commands"), input = $("command-input"), list = $("command-list");
+    let selected=0, results=[], recent=[];
+    const actions = {
+      n:["新建任务",()=>openModal("task-modal")],
+      m:["与我有关",()=>{
+        state.person=state.query=state.inboxGroup=$("search").value="";
+        switchTab("people",true); render(); window.scrollTo(0,0);
+      }],
+      r:["刷新看板",()=>$("refresh-btn").click()],
+      t:["切换外观",()=>$("theme-btn").click()]
+    };
+    function choose(i) {
+      const hit=results[i];
+      if (!hit) return;
+      dialog.close();
+      if (hit.run) hit.run();
+      else {
+        recent=[hit.id,...recent.filter(id=>id!==hit.id)].slice(0,6);
+        showDetail(hit.id);
+      }
+    }
+    function draw() {
+      const query=input.value.trim().toLowerCase().replace(/^[@>]/,"").trim();
+      const commands=Object.entries(actions).filter(([key])=>key!=="n" || !$("open-task-modal").hidden)
+        .map(([key,[title,run]])=>({type:key.toUpperCase(),title,run}));
+      const records=catalog(state.data);
+      results=[...commands,...recent.map(id=>records.find(x=>x.id===id)).filter(Boolean),
+        ...records.filter(x=>!recent.includes(x.id))]
+        .filter(x=>query.split(/\s+/).every(q=>(x.type+" "+x.title).toLowerCase().includes(q))).slice(0,50);
+      selected=0;
+      list.innerHTML=results.map((x,i)=>`<button type="button" data-result="${i}" class="cmd-row" aria-current="${i===0}">
+        <span>${esc(x.title)}</span><small>${recent.includes(x.id)?"最近 · ":""}${esc(x.type)}</small></button>`).join("") || "<p>没有匹配的操作或记录</p>";
+      list.scrollTop=0;
+    }
+    function open() {
+      if (!state.data || document.querySelector("dialog[open], .sheet-backdrop:not([hidden])")) return;
+      input.value=""; draw(); dialog.showModal(); input.focus();
+    }
+    $("command-open").onclick=open;
+    input.oninput=draw;
+    list.onclick=e=>{
+      const btn=e.target.closest("[data-result]");
+      if (btn) choose(Number(btn.dataset.result));
+    };
+    input.onkeydown=e=>{
+      if (e.isComposing || !results.length) return;
+      if (e.key==="Enter") { e.preventDefault(); choose(selected); }
+      if (!["ArrowUp","ArrowDown"].includes(e.key)) return;
+      e.preventDefault();
+      list.children[selected].setAttribute("aria-current","false");
+      selected=(selected+(e.key==="ArrowDown"?1:-1)+results.length)%results.length;
+      list.children[selected].setAttribute("aria-current","true");
+      list.children[selected].scrollIntoView({block:"nearest"});
+    };
+    document.addEventListener("keydown",e=>{
+      if ($("board-root").hidden || !state.data || e.isComposing || e.repeat || e.altKey || e.shiftKey ||
+        document.querySelector("dialog[open], .sheet-backdrop:not([hidden])")) return;
+      const key=e.key.toLowerCase();
+      if (e.metaKey || e.ctrlKey) {
+        if (key==="k") { e.preventDefault(); open(); }
+        return;
+      }
+      if (e.target.closest("input, textarea, select, [contenteditable]") || (key==="n" && $("open-task-modal").hidden)) return;
+      if (Object.hasOwn(actions,key)) actions[key][1]();
+    });
+    $("logout-btn").addEventListener("click",()=>{ recent=[]; results=[]; list.replaceChildren(); });
+  }
+
   function boot() {
+    setupCommands();
     setupPreview();
     document.addEventListener("click", e => {
       const btn = e.target.closest("[data-detail]");
@@ -3078,8 +3149,7 @@ query($org: String!) {
     let searchTimer = null;
     $("search").addEventListener("input", (e) => {
       clearTimeout(searchTimer);
-      const val = e.target.value;
-      searchTimer = setTimeout(() => { state.query = val; render(); }, 100);
+      searchTimer = setTimeout(() => { state.query = $("search").value; render(); }, 100);
     });
 
     setInterval(() => {

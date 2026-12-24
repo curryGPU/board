@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
-<link rel="stylesheet" href="./style.css?v=board-ui-05">
+<link rel="stylesheet" href="./style.css?v=board-ui-06">
 </head>
 <body>
 
@@ -42,6 +42,7 @@
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
           <circle cx="11" cy="11" r="7"></circle><line x1="20" y1="20" x2="16.2" y2="16.2"></line>
         </svg>
+        <button id="command-open" title="打开命令面板 (⌘K / Ctrl K)" aria-label="命令面板">⌘K</button>
         <input id="search" type="search" placeholder="搜索" autocomplete="off" aria-label="搜索人、仓或标题">
       </div>
       <button type="button" class="icon-btn" id="refresh-btn" title="刷新数据" aria-label="刷新数据" hidden>
@@ -266,7 +267,11 @@
   </div>
 </div>
 
+<dialog id="commands" aria-label="命令面板">
+  <input id="command-input" type="search" placeholder="查找成员、任务、PR 或操作…" aria-label="搜索命令" autocomplete="off">
+  <div id="command-list"></div>
+</dialog>
 <dialog id="drawer" aria-labelledby="detail-title"></dialog>
-<script src="./app.js?v=board-ui-05"></script>
+<script src="./app.js?v=board-ui-06"></script>
 </body>
 </html>
