@@ -939,3 +939,17 @@ details.disclosure > summary:hover { color: var(--blue); }
   .nav-right { gap:2px; flex-wrap:wrap; justify-content:flex-end; }
   #search { width:104px; }
 }
+
+.lanes { display:grid; grid-template-columns:repeat(5,minmax(244px,1fr)); gap:12px; overflow:auto; }
+.lanes section { min-height:210px; padding:8px; border-radius:14px; background:var(--fill-hover); }
+.lanes h3 { margin:8px 4px 14px; font-size:14px; }
+.lanes section.available { background:var(--blue-soft); box-shadow:inset 0 0 0 1px var(--blue); }
+.lanes article { margin-bottom:10px; }
+.lanes article[draggable=true] { cursor:grab; }
+.lanes .list-row { display:block; padding:12px; }
+.lanes .row-title { white-space:normal; overflow-wrap:anywhere; }
+.lanes .dot { display:none; }
+.lanes .row-main { gap:8px; }
+.lanes .row-end { padding:0; margin:10px 0 0; flex-wrap:wrap; }
+.move-actions { display:flex; gap:5px; flex-wrap:wrap; padding:0 10px 12px; }
+.move-actions:empty { display:none; }
