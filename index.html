@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
-<link rel="stylesheet" href="./style.css?v=board-ui-08">
+<link rel="stylesheet" href="./style.css?v=board-ui-09">
 </head>
 <body>
 
@@ -178,6 +178,18 @@
     <div class="sheet-body">
       <div id="settings-status-card"></div>
       <div class="err-banner" id="settings-err" hidden></div>
+      <details class="disclosure standalone">
+        <summary>布局与默认视图</summary>
+        <div class="field-group">
+          <label class="field-row">信息密度<select class="apple-select" id="layout-density"></select></label>
+          <label class="field-row">默认首页<select class="apple-select" id="layout-home"></select></label>
+          <label class="field-row">任务视图<select class="apple-select" id="layout-tasks"></select></label>
+          <label class="field-row">成员排序<select class="apple-select" id="layout-order"></select></label>
+          <label class="field-row">静默仓库<select class="apple-select" id="layout-quiet"></select></label>
+        </div>
+        <button id="layout-save" type="button" class="pill-btn">保存布局</button>
+        <span role="status" id="layout-status"></span>
+      </details>
       <form id="settings-form" autocomplete="off">
         <div class="field-group">
           <div class="field-row">
@@ -279,6 +291,6 @@
   <div id="command-list"></div>
 </dialog>
 <dialog id="drawer" aria-labelledby="detail-title"></dialog>
-<script src="./app.js?v=board-ui-08"></script>
+<script src="./app.js?v=board-ui-09"></script>
 </body>
 </html>

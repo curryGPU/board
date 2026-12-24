@@ -2247,7 +2247,28 @@ query($org: String!) {
     if (el) el.hidden = true;
   }
 
+  const layoutOptions={
+    density:{comfortable:"舒适",compact:"紧凑"},
+    home:{people:"谁在推进",tasks:"跨仓任务",queue:"PR & Issue",repos:"仓库"},
+    tasks:{list:"列表",board:"看板",dag:"依赖图"},
+    order:{activity:"默认排序",name:"按成员名"},
+    quiet:{fold:"折叠",hide:"隐藏"}
+  };
+  const layoutKey="board.layout.v1";
+  function readLayout() {
+    let saved;
+    try { saved=JSON.parse(localStorage.getItem(layoutKey)); } catch {}
+    return Object.fromEntries(Object.entries(layoutOptions).map(([key,choices])=>[
+      key, Object.hasOwn(choices,saved?.[key]) ? saved[key] : Object.keys(choices)[0]
+    ]));
+  }
+  let layout=readLayout();
   function populateSettingsModal() {
+    for (const [key,choices] of Object.entries(layoutOptions)) {
+      const select=$("layout-"+key);
+      select.replaceChildren(...Object.entries(choices).map(([value,label])=>new Option(label,value)));
+      select.value=layout[key];
+    }
     $("st-org").value = state.settings.org || DEFAULT_CONFIG.org;
     $("st-config").value = state.settings.configSpec || "";
     $("st-token").value = "";
@@ -2446,6 +2467,7 @@ query($org: String!) {
       return;
     }
 
+    if (layout.order==="name") list.sort((a,b)=>a.login.localeCompare(b.login));
     const cards = list.map((p) => {
       const c = p.counts || {};
       const subBits = [c.tasks ? `${c.tasks} 任务` : "", c.prs ? `${c.prs} PR` : "", c.trains ? `${c.trains} 列车` : "", c.assigned_issues ? `${c.assigned_issues} Issue` : "", p.repos && p.repos.length ? `${p.repos.length} 仓活跃` : ""].filter(Boolean).join(" · ");
@@ -2808,7 +2830,7 @@ query($org: String!) {
       .filter((t) => byTrack.has(t.id) && byTrack.get(t.id).length)
       .map((t) => `<div class="group-label">${esc(t.name)} <small>${byTrack.get(t.id).length}</small></div><div class="card"><div class="list">${byTrack.get(t.id).map(repoRow).join("")}</div></div>`)
       .join("");
-    const quietHtml = quiet.length
+    const quietHtml = quiet.length && layout.quiet!=="hide"
       ? `<details class="disclosure standalone" data-k="repos-quiet"><summary>静默仓库（${quiet.length} 个，近 ${d.quiet_days} 天无推送）</summary><div class="card" style="margin-top:8px"><div class="list">${quiet.map((r) => `<div class="list-row padded"><div class="row-main"><div class="row-title">${extLink(r.url, esc(r.name), "mono")}</div><div class="row-sub">${esc(r.track_name)}</div></div><div class="row-end"><span>${r.open_issue_count ? r.open_issue_count + " Issue" : ""}</span><span>${r.pushed_at ? ago(r.pushed_at) : "空仓库"}</span></div></div>`).join("")}</div></div></details>`
       : "";
     $("repos-body").innerHTML = (groupsHtml || '<div class="empty"><strong>没有匹配的活跃仓库</strong></div>') + quietHtml;
@@ -2954,6 +2976,11 @@ query($org: String!) {
       });
       const previous = state.data;
       const initial = !previous;
+      if (initial) {
+        state.taskView=layout.tasks;
+        if (!location.hash) state.tab=layout.home;
+        document.body.dataset.density=layout.density;
+      }
       state.data = board;
       state.lastRefreshOkAt = Date.now();
       state.pendingDeferredRefresh = false;
@@ -3211,6 +3238,16 @@ query($org: String!) {
   }
 
   function boot() {
+    $("layout-save").onclick=()=>{
+      for (const key of Object.keys(layoutOptions)) layout[key]=$("layout-"+key).value;
+      document.body.dataset.density=layout.density;
+      state.taskView=layout.tasks;
+      render();
+      try {
+        localStorage.setItem(layoutKey,JSON.stringify(layout));
+        $("layout-status").textContent="已保存 · 默认首页在无链接参数时生效";
+      } catch { $("layout-status").textContent="仅本次打开有效"; }
+    };
     setupCommands();
     setupPreview();
     document.addEventListener("click", e => {
