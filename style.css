@@ -918,3 +918,13 @@ details.disclosure > summary:hover { color: var(--blue); }
 
 #quick-preview { position:fixed; z-index:85; width:min(310px,90vw); padding:14px; background:var(--surface); color:var(--label); border:1px solid var(--sep); border-radius:13px; box-shadow:var(--shadow-sheet); pointer-events:none; font-size:14px; overflow-wrap:anywhere; max-height:38vh; overflow:hidden; animation:fadeIn .14s ease; }
 #quick-preview p { margin:7px 0 0; color:var(--label-2); font-size:13px; }
+
+#command-open { position:absolute; right:6px; top:50%; transform:translateY(-50%); z-index:1; background:var(--surface); border:0; border-radius:6px; padding:3px; color:var(--label-2); font-size:11px; cursor:pointer; }
+#search { padding-right:38px; }
+#commands { width:min(560px,94vw); border:none; background:var(--surface); color:var(--label); border-radius:18px; padding:12px; box-shadow:var(--shadow-sheet); }
+#commands::backdrop { background:#0d132c55; backdrop-filter:blur(4px); }
+#command-input { width:100%; font-size:16px; background:var(--fill); color:inherit; padding:14px; border-radius:10px; border:0; }
+#command-list { max-height:54dvh; overflow:auto; margin-top:10px; }
+.cmd-row { border:0; background:none; color:inherit; display:flex; align-items:center; gap:12px; justify-content:space-between; width:100%; padding:12px; text-align:left; overflow-wrap:anywhere; border-radius:9px; cursor:pointer; }
+.cmd-row small { color:var(--label-2); flex:none; }
+.cmd-row:is(:hover,[aria-current=true]) { background:var(--blue-soft); }
