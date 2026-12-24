@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#141416" media="(prefers-color-scheme: dark)">
-<link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./style.css?v=20261225-hig2">
 </head>
 <body>
 
@@ -92,7 +92,7 @@
       </div>
       <p class="field-hint">
         <a href="https://github.com/settings/tokens/new?scopes=repo,read:org,read:project&amp;description=GitHub-Org-Board-ReadOnly" target="_blank" rel="noopener noreferrer">一键创建 Classic PAT（repo / read:org / read:project）</a>
-        · 已登录 gh CLI 可复制 <code>gh auth token</code>。仅占免费 GraphQL 限额，不消耗 CI 额度。
+        · 复制 <code>gh auth token</code> 输出会自动忽略过期警告行。如使用 Fine-grained PAT，需将 Resource owner 设为目标组织，并授予 Contents / Pull requests / Issues 只读权限。仅占免费 GraphQL 限额，不消耗 CI 额度。
       </p>
       <div class="field-group">
         <div class="switch-row">
@@ -265,6 +265,6 @@
   </div>
 </div>
 
-<script src="./app.js"></script>
+<script src="./app.js?v=20261225-hig2"></script>
 </body>
 </html>

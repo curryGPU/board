@@ -307,10 +307,31 @@ query($org: String!) {
     if (!raw) return { repo: "", path: "" };
     const idx = raw.indexOf(":");
     if (idx < 0) return { repo: raw, path: "main:board.config.json" };
+    let path = raw.slice(idx + 1).trim() || "main:board.config.json";
+    if (!path.includes(":")) path = "main:" + path;
     return {
       repo: raw.slice(0, idx).trim(),
-      path: raw.slice(idx + 1).trim() || "main:board.config.json",
+      path,
     };
+  }
+
+  function sanitizeToken(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return { token: "", error: "请先填入 GitHub Personal Access Token。" };
+    const ghMatch = /(?:github_pat_[A-Za-z0-9_]+|gh[opusr]_[A-Za-z0-9_]+)/.exec(s);
+    if (ghMatch) return { token: ghMatch[0], error: "" };
+    const stripped = s
+      .replace(/^(?:bearer|token)\s+/i, "")
+      .replace(/^[`"'“”‘’]+|[`"'“”‘’]+$/g, "")
+      .trim();
+    if (!stripped) return { token: "", error: "请先填入 GitHub Personal Access Token。" };
+    if (/[^\x21-\x7E]/.test(stripped)) {
+      return {
+        token: "",
+        error: "Token 格式无效（包含空格、换行或非 ASCII 字符）。请只粘贴 ghp_ / gho_ / github_pat_ 开头的 Token 本体。",
+      };
+    }
+    return { token: stripped, error: "" };
   }
 
   function emptyProjectBoard(status, message) {
@@ -398,36 +419,60 @@ query($org: String!) {
     if (typeof fn !== "function") {
       throw new Error("当前环境不支持 fetch()");
     }
+    const san = sanitizeToken(token);
+    if (!san.token) {
+      const err = new Error(san.error);
+      err.code = "INVALID_TOKEN";
+      throw err;
+    }
     let resp;
     try {
       resp = await fn(GRAPHQL_ENDPOINT, {
         method: "POST",
         headers: {
-          Authorization: `bearer ${token}`,
+          Authorization: `Bearer ${san.token}`,
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ query, variables: variables || {} }),
       });
     } catch (e) {
-      const err = new Error(`网络请求失败（请检查网络连接或浏览器插件是否拦截 api.github.com）：${e.message || e}`);
+      const emsg = String((e && e.message) || e);
+      if (/header|ISO-8859-1/i.test(emsg)) {
+        const err = new Error("Token 含有非法字符，请检查是否误复制了多余文本或换行。");
+        err.code = "INVALID_TOKEN";
+        throw err;
+      }
+      const err = new Error(`网络请求失败（请检查网络连接或浏览器插件是否拦截 api.github.com）：${emsg}`);
       err.code = "NETWORK_ERROR";
       throw err;
     }
 
+    const remHdr = resp.headers && resp.headers.get ? resp.headers.get("X-RateLimit-Remaining") : null;
+    const limHdr = resp.headers && resp.headers.get ? resp.headers.get("X-RateLimit-Limit") : null;
     const headerLimit = {
-      remaining: resp.headers && resp.headers.get ? Number(resp.headers.get("X-RateLimit-Remaining")) : NaN,
-      limit: resp.headers && resp.headers.get ? Number(resp.headers.get("X-RateLimit-Limit")) : NaN,
+      remaining: remHdr !== null && remHdr !== "" ? Number(remHdr) : NaN,
+      limit: limHdr !== null && limHdr !== "" ? Number(limHdr) : NaN,
       scopes: resp.headers && resp.headers.get ? resp.headers.get("X-OAuth-Scopes") || "" : "",
     };
 
     if (resp.status === 401) {
-      const err = new Error("Token 无效或已过期（HTTP 401），请检查后重新粘贴。");
+      const err = new Error("Token 无效或已过期（HTTP 401）。如使用 gh auth token 临时令牌，请重新获取或改用 Classic PAT。");
       err.code = "INVALID_TOKEN";
       throw err;
     }
     if (resp.status === 403) {
       const txt = await resp.text().catch(() => "");
-      const err = new Error(`GitHub 拒绝访问（HTTP 403）：${txt.slice(0, 180) || "可能触发速率限制或 Token 权限不足"}`);
+      let detail = "";
+      if (headerLimit.remaining === 0) {
+        detail = "GraphQL 请求限额已用尽，请等待重置后再试。";
+      } else if (/saml|sso/i.test(txt)) {
+        detail = "该 Token 尚未对组织完成 SAML SSO 授权，请在 GitHub Token 设置页点击 Configure SSO 授权。";
+      } else if (/resource not accessible|personal access token/i.test(txt)) {
+        detail = "Token 权限不足（如使用 Fine-grained PAT，需将 Resource owner 设为目标组织并授予 Contents / Pull requests / Issues 只读权限，或改用 Classic PAT）。";
+      } else {
+        detail = txt.slice(0, 180) || "可能触发速率限制或 Token 权限不足";
+      }
+      const err = new Error(`GitHub 拒绝访问（HTTP 403）：${detail}`);
       err.code = "FORBIDDEN";
       throw err;
     }
@@ -438,7 +483,14 @@ query($org: String!) {
       throw err;
     }
 
-    const json = await resp.json();
+    let json;
+    try {
+      json = await resp.json();
+    } catch (_) {
+      const err = new Error("GitHub API 返回非 JSON 响应（请检查代理或网络是否拦截 api.github.com）。");
+      err.code = "INVALID_RESPONSE";
+      throw err;
+    }
     let rateLimit = null;
     if (json && json.data && json.data.rateLimit) {
       rateLimit = Object.assign({}, json.data.rateLimit);
@@ -886,6 +938,12 @@ query($org: String!) {
   async function writeTaskFile({ token, org, repo, branch, dir, task, sha, message, fetchImpl }) {
     const fn = fetchImpl || global.fetch;
     if (typeof fn !== "function") throw new Error("当前环境不支持 fetch()");
+    const san = sanitizeToken(token);
+    if (!san.token) {
+      const err = new Error(san.error);
+      err.code = "INVALID_TOKEN";
+      throw err;
+    }
     const cleanDir = String(dir || "tasks").replace(/^\/+|\/+$/g, "");
     const path = `${cleanDir}/${task.id}.json`;
     const url = `https://api.github.com/repos/${encodeURIComponent(org)}/${encodeURIComponent(repo)}/contents/${path}`;
@@ -898,7 +956,7 @@ query($org: String!) {
     const resp = await fn(url, {
       method: "PUT",
       headers: {
-        Authorization: `bearer ${token}`,
+        Authorization: `Bearer ${san.token}`,
         Accept: "application/vnd.github+json",
         "Content-Type": "application/json",
       },
@@ -1680,11 +1738,16 @@ query($org: String!) {
 
   async function collectOrgBoard({ token, org, configRepo, configPath, onProgress, fetchImpl }) {
     const progress = typeof onProgress === "function" ? onProgress : () => {};
-    const cleanToken = String(token || "").trim();
+    const san = sanitizeToken(token);
     const targetOrg = String(org || DEFAULT_CONFIG.org).trim();
     const cfgRepo = String(configRepo || "").trim();
     const cfgExpr = String(configPath || "main:board.config.json").trim();
-    if (!cleanToken) throw new Error("请先填入 GitHub Personal Access Token");
+    if (!san.token) {
+      const err = new Error(san.error);
+      err.code = "INVALID_TOKEN";
+      throw err;
+    }
+    const cleanToken = san.token;
     if (!targetOrg) throw new Error("请填写 GitHub 组织名");
 
     let cfg = mergeConfig(DEFAULT_CONFIG, { org: targetOrg });
@@ -1753,9 +1816,20 @@ query($org: String!) {
       const payload = res.data || {};
       const orgNode = payload.data && payload.data.organization;
       if (!orgNode) {
-        const msg =
-          (payload.errors && payload.errors[0] && payload.errors[0].message) ||
-          `无法访问组织 "${targetOrg}"，请确认你是成员且 Token 已勾选 repo 和 read:org`;
+        const rawMsg =
+          (payload.errors && payload.errors[0] && payload.errors[0].message) || "";
+        let msg;
+        if (/resource not accessible|personal access token/i.test(rawMsg)) {
+          msg = `Token 无权访问 "${targetOrg}" 仓库数据：如使用 Fine-grained PAT，请将 Resource owner 设为 "${targetOrg}" 并授予 Contents / Pull requests / Issues 只读权限，或改用 Classic PAT（勾选 repo 和 read:org）。原始错误：${rawMsg}`;
+        } else if (/saml|sso/i.test(rawMsg)) {
+          msg = `该 Token 尚未对 "${targetOrg}" 完成 SAML SSO 授权，请在 GitHub Token 设置页点击 Configure SSO 授权。原始错误：${rawMsg}`;
+        } else if (/could not resolve to an organization/i.test(rawMsg)) {
+          msg = `无法解析组织 "${targetOrg}"，请确认组织名拼写正确、你是成员，且 Token 已勾选 read:org。原始错误：${rawMsg}`;
+        } else {
+          msg = rawMsg
+            ? `${rawMsg}（请确认你是 "${targetOrg}" 成员且 Token 已勾选 repo 和 read:org）`
+            : `无法访问组织 "${targetOrg}"，请确认你是成员且 Token 已勾选 repo 和 read:org`;
+        }
         throw new Error(msg);
       }
       const conn = orgNode.repositories || {};
@@ -1892,6 +1966,7 @@ query($org: String!) {
     REPOS_GRAPHQL_QUERY,
     PROJECTS_GRAPHQL_QUERY,
     parseConfigSpec,
+    sanitizeToken,
     parseTaskRefStr,
     utf8ToBase64,
     writeTaskFile,
@@ -2635,9 +2710,21 @@ query($org: String!) {
     });
   }
 
-  async function refreshBoard(isManual) {
+  async function refreshBoard(isManual, opts) {
+    const options = opts || {};
     if (state.loading) return;
     if (!state.settings.token) { showAuthView(""); return; }
+    const san = sanitizeToken(state.settings.token);
+    if (!san.token) {
+      if (options.rollbackSettings && state.data) {
+        state.settings = options.rollbackSettings;
+        showToast(san.error, true);
+      } else {
+        showAuthView(san.error);
+      }
+      return;
+    }
+    state.settings.token = san.token;
     state.loading = true;
     state.lastError = "";
     const btn = $("refresh-btn");
@@ -2649,7 +2736,7 @@ query($org: String!) {
 
     try {
       const board = await collectOrgBoard({
-        token: state.settings.token,
+        token: san.token,
         org: state.settings.org,
         configRepo: cfgRepo,
         configPath: cfgPath,
@@ -2662,13 +2749,24 @@ query($org: String!) {
       state.lastRefreshOkAt = Date.now();
       state.pendingDeferredRefresh = false;
       state.lastError = "";
+      saveSettings(state.settings);
       showBoardView();
       render();
       if (isManual) showToast(`已同步 · ${((Date.now() - t0) / 1000).toFixed(1)}s`, false);
     } catch (e) {
-      state.lastError = String(e.message || e);
-      if (!state.data || e.code === "INVALID_TOKEN") showAuthView(state.lastError);
-      else showToast("刷新失败：" + state.lastError, true);
+      let msg = String((e && e.message) || e);
+      if (e instanceof TypeError) {
+        msg += "（如刚刚更新过页面，请按 Cmd+Shift+R / Ctrl+Shift+R 强制刷新页面）";
+      }
+      state.lastError = msg;
+      if (options.rollbackSettings && state.data) {
+        state.settings = options.rollbackSettings;
+        showToast("保存并刷新失败：" + msg, true);
+      } else if (!state.data || (e && e.code === "INVALID_TOKEN")) {
+        showAuthView(msg);
+      } else {
+        showToast("刷新失败：" + msg, true);
+      }
     } finally {
       state.loading = false;
       $("auth-progress").hidden = true;
@@ -2693,31 +2791,42 @@ query($org: String!) {
 
     $("auth-form").addEventListener("submit", (e) => {
       e.preventDefault();
+      const rawTok = $("in-token").value;
+      const san = sanitizeToken(rawTok);
       state.settings = {
         org: $("in-org").value.trim() || DEFAULT_CONFIG.org,
         configSpec: $("in-config").value.trim(),
-        token: $("in-token").value.trim(),
+        token: san.token,
         sessionOnly: $("in-session").checked,
         autoRefresh: $("in-autorefresh").checked,
       };
-      if (!state.settings.token) { showAuthView("请粘贴 GitHub Personal Access Token。"); return; }
-      saveSettings(state.settings);
-      refreshBoard(true);
+      if (!san.token) { showAuthView(san.error); return; }
+      $("in-token").value = san.token;
+      refreshBoard(true, { persistOnSuccess: true });
     });
 
     $("settings-form").addEventListener("submit", (e) => {
       e.preventDefault();
-      const nextTok = $("st-token").value.trim() || state.settings.token;
+      const prevSettings = Object.assign({}, state.settings);
+      const rawNext = $("st-token").value.trim();
+      const nextTok = rawNext || state.settings.token;
+      const san = sanitizeToken(nextTok);
+      if (!san.token) {
+        const errEl = $("settings-err");
+        errEl.textContent = san.error;
+        errEl.hidden = false;
+        return;
+      }
+      $("settings-err").hidden = true;
       state.settings = {
         org: $("st-org").value.trim() || DEFAULT_CONFIG.org,
         configSpec: $("st-config").value.trim(),
-        token: nextTok,
+        token: san.token,
         sessionOnly: $("st-session").checked,
         autoRefresh: $("st-autorefresh").checked,
       };
-      saveSettings(state.settings);
       closeModal("settings-modal");
-      refreshBoard(true);
+      refreshBoard(true, { persistOnSuccess: true, rollbackSettings: prevSettings });
     });
 
     $("logout-btn").onclick = () => {
